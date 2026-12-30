@@ -523,13 +523,34 @@ export function CustomPlayer({
             playsInline
             preload="metadata"
             onClick={() => {
+              const isPhone =
+                typeof window !== 'undefined' &&
+                (window.matchMedia('(max-width: 767px)').matches ||
+                  window.matchMedia('(pointer: coarse)').matches);
+
+              if (isPhone && isPlaying) {
+                if (showSettings) {
+                  setShowSettings(false);
+                  wakeControls();
+                } else {
+                  setShowControls(true);
+                  setShowSettings(true);
+                  if (controlsTimerRef.current) {
+                    window.clearTimeout(controlsTimerRef.current);
+                  }
+                }
+                return;
+              }
+
               setShowControls((prev) => {
                 const next = !prev;
                 if (next) wakeControls();
+                else setShowSettings(false);
                 return next;
               });
             }}
             onDoubleClick={(e) => {
+              setShowSettings(false);
               const rect = e.currentTarget.getBoundingClientRect();
               const ratio = (e.clientX - rect.left) / rect.width;
               if (ratio < 0.3) {
