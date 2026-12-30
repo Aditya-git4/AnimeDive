@@ -1,6 +1,6 @@
 {
   "name": "Anime Type",
-  "description": "An iOS-inspired glassmorphic anime streaming website with a custom HLS/MP4/embed player, watch history resume, airing schedule, and personalized recommendations.",
+  "description": "Stream anime online with a custom player, watch history resume, weekly airing schedule, and personalized recommendations.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

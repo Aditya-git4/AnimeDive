@@ -731,8 +731,6 @@ export default function App() {
               <span className="font-display font-semibold text-[#0E1117] dark:text-white">
                 Anime Type
               </span>
-              <span aria-hidden="true">·</span>
-              <span>Portable glassmorphic anime streaming</span>
             </div>
             <div className="flex items-center gap-5">
               <button
