@@ -143,9 +143,9 @@ export function AnimeDetailSheet({
                 <p className="mb-3 font-display text-sm font-semibold text-[#0E1117] dark:text-white">
                   Episodes ({media.episodes || media.nextAiringEpisode?.episode || 12})
                 </p>
-                <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+                <div className="no-scrollbar grid max-h-[300px] grid-cols-4 gap-2 overflow-y-auto pr-1 sm:grid-cols-6">
                   {Array.from({
-                    length: Math.min(24, media.episodes || media.nextAiringEpisode?.episode || 12),
+                    length: Math.min(2000, media.episodes || media.nextAiringEpisode?.episode || 12),
                   }).map((_, idx) => {
                     const ep = idx + 1;
                     const isCurrent = historyEntry?.episode === ep;
