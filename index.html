@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Anime Type — Stream Anime in Glassmorphic Cinema</title>
+    <meta
+      name="description"
+      content="An iOS-inspired glassmorphic anime streaming website with a custom HLS/MP4/embed player, watch history resume, airing schedule, and personalized recommendations."
+    />
+    <meta property="og:title" content="Anime Type — Stream Anime in Glassmorphic Cinema" />
+    <meta
+      property="og:description"
+      content="Watch anime with a custom glassmorphic player, resume right where you stopped, track weekly simulcast schedules, and discover personalized recommendations."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0A0B0F" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F5F6FA" media="(prefers-color-scheme: light)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" type="image/jpeg" href="/src/assets/images/anime_type_logo_1798605435618.jpg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('animetype_theme');
+          var isDark = saved ? saved === 'dark' : true;
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[#F5F6FA] dark:bg-[#0A0B0F] text-[#0E1117] dark:text-[#F4F5F8] antialiased selection:bg-[#FF5A5F]/25 selection:text-[#FF5A5F]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

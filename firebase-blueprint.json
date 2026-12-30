@@ -1,0 +1,102 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile storing display preferences, theme, and genre interests for personalized recommendations.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 64 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "interests": { "type": "array", "description": "Up to 15 favorite anime genres." },
+        "theme": { "type": "string", "enum": ["dark", "light"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "interests", "theme", "createdAt", "updatedAt"]
+    },
+    "WatchHistoryItem": {
+      "title": "WatchHistoryItem",
+      "description": "Per-anime watch progress and resume playback timestamp owned by a single user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "animeId": { "type": "string", "maxLength": 32, "pattern": "^[0-9]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "coverImage": { "type": "string", "maxLength": 500 },
+        "bannerImage": { "type": "string", "maxLength": 500 },
+        "genres": { "type": "array", "description": "Up to 10 genre names." },
+        "episode": { "type": "number" },
+        "totalEpisodes": { "type": "number" },
+        "currentTime": { "type": "number" },
+        "duration": { "type": "number" },
+        "audio": { "type": "string", "enum": ["sub", "dub"] },
+        "completed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "animeId",
+        "title",
+        "coverImage",
+        "bannerImage",
+        "genres",
+        "episode",
+        "totalEpisodes",
+        "currentTime",
+        "duration",
+        "audio",
+        "completed",
+        "updatedAt"
+      ]
+    },
+    "WatchlistItem": {
+      "title": "WatchlistItem",
+      "description": "Saved watchlist bookmark owned by a single user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "animeId": { "type": "string", "maxLength": 32, "pattern": "^[0-9]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "coverImage": { "type": "string", "maxLength": 500 },
+        "format": { "type": "string", "maxLength": 24 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "animeId", "title", "coverImage", "format", "addedAt"]
+    },
+    "CustomStreamItem": {
+      "title": "CustomStreamItem",
+      "description": "User-attached stream URL for a specific anime episode.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "animeId": { "type": "string", "maxLength": 32, "pattern": "^[0-9]+$" },
+        "episode": { "type": "number" },
+        "url": { "type": "string", "maxLength": 1000, "pattern": "^https?://.+" },
+        "type": { "type": "string", "enum": ["auto", "hls", "mp4", "embed"] },
+        "label": { "type": "string", "maxLength": 60 },
+        "audio": { "type": "string", "enum": ["sub", "dub"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "animeId", "episode", "url", "type", "label", "audio", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile and personalization interests."
+    },
+    "/users/{userId}/watchHistory/{animeId}": {
+      "schema": { "$ref": "#/entities/WatchHistoryItem" },
+      "description": "User-scoped watch history and resume playback timestamps."
+    },
+    "/users/{userId}/watchlist/{animeId}": {
+      "schema": { "$ref": "#/entities/WatchlistItem" },
+      "description": "User-scoped saved watchlist entries."
+    },
+    "/users/{userId}/customStreams/{streamKey}": {
+      "schema": { "$ref": "#/entities/CustomStreamItem" },
+      "description": "User-scoped custom HLS/MP4/embed stream links per episode."
+    }
+  }
+}

@@ -1,0 +1,217 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidAnimeId(id) {
+      return id is string && id.size() > 0 && id.size() <= 32 && id.matches('^[0-9]+$');
+    }
+
+    function isValidString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidStringList(arr, maxSize) {
+      return arr is list && arr.size() <= maxSize && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 40));
+    }
+
+    // --- Validation Blueprints (called on BOTH create & update) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'interests', 'theme', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'interests', 'theme', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && isValidString(data.displayName, 64)
+        && isValidString(data.email, 160)
+        && isValidStringList(data.interests, 15)
+        && data.theme in ['dark', 'light']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchHistoryItem(data, userId, animeId) {
+      return data.keys().hasAll([
+          'uid', 'animeId', 'title', 'coverImage', 'bannerImage',
+          'genres', 'episode', 'totalEpisodes', 'currentTime', 'duration',
+          'audio', 'completed', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'animeId', 'title', 'coverImage', 'bannerImage',
+          'genres', 'episode', 'totalEpisodes', 'currentTime', 'duration',
+          'audio', 'completed', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.animeId is string && data.animeId == animeId && isValidAnimeId(data.animeId)
+        && isValidString(data.title, 200)
+        && isValidString(data.coverImage, 500)
+        && isValidString(data.bannerImage, 500)
+        && isValidStringList(data.genres, 10)
+        && data.episode is number && data.episode >= 1 && data.episode <= 5000
+        && data.totalEpisodes is number && data.totalEpisodes >= 0 && data.totalEpisodes <= 5000
+        && data.currentTime is number && data.currentTime >= 0 && data.currentTime <= 86400
+        && data.duration is number && data.duration >= 0 && data.duration <= 86400
+        && data.audio in ['sub', 'dub']
+        && data.completed is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchlistItem(data, userId, animeId) {
+      return data.keys().hasAll(['uid', 'animeId', 'title', 'coverImage', 'format', 'addedAt'])
+        && data.keys().hasOnly(['uid', 'animeId', 'title', 'coverImage', 'format', 'addedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.animeId is string && data.animeId == animeId && isValidAnimeId(data.animeId)
+        && isValidString(data.title, 200)
+        && isValidString(data.coverImage, 500)
+        && isValidString(data.format, 24)
+        && data.addedAt is timestamp;
+    }
+
+    function isValidCustomStreamItem(data, userId) {
+      return data.keys().hasAll(['uid', 'animeId', 'episode', 'url', 'type', 'label', 'audio', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'animeId', 'episode', 'url', 'type', 'label', 'audio', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && isValidAnimeId(data.animeId)
+        && data.episode is number && data.episode >= 1 && data.episode <= 5000
+        && isValidString(data.url, 1000) && data.url.matches('^https?://.+')
+        && data.type in ['auto', 'hls', 'mp4', 'embed']
+        && isValidString(data.label, 60)
+        && data.audio in ['sub', 'dub']
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} (PII strictly owner-only, no list) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'interests', 'theme', 'updatedAt']);
+
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+
+      // --- Subcollection: watchHistory ---
+      match /watchHistory/{animeId} {
+        allow get: if isValidId(userId) && isValidAnimeId(animeId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidAnimeId(animeId)
+          && isOwner(userId)
+          && isValidWatchHistoryItem(incoming(), userId, animeId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidAnimeId(animeId)
+          && isOwner(userId)
+          && isValidWatchHistoryItem(incoming(), userId, animeId)
+          && incoming().uid == existing().uid
+          && incoming().animeId == existing().animeId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'coverImage', 'bannerImage', 'genres',
+            'episode', 'totalEpisodes', 'currentTime', 'duration',
+            'audio', 'completed', 'updatedAt'
+          ]);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidAnimeId(animeId) && isOwner(userId);
+      }
+
+      // --- Subcollection: watchlist ---
+      match /watchlist/{animeId} {
+        allow get: if isValidId(userId) && isValidAnimeId(animeId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidAnimeId(animeId)
+          && isOwner(userId)
+          && isValidWatchlistItem(incoming(), userId, animeId)
+          && incoming().addedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidAnimeId(animeId)
+          && isOwner(userId)
+          && isValidWatchlistItem(incoming(), userId, animeId)
+          && incoming().uid == existing().uid
+          && incoming().animeId == existing().animeId
+          && incoming().addedAt == existing().addedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'coverImage', 'format']);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidAnimeId(animeId) && isOwner(userId);
+      }
+
+      // --- Subcollection: customStreams ---
+      match /customStreams/{streamKey} {
+        allow get: if isValidId(userId) && isValidId(streamKey) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(streamKey)
+          && isOwner(userId)
+          && isValidCustomStreamItem(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(streamKey)
+          && isOwner(userId)
+          && isValidCustomStreamItem(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().animeId == existing().animeId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['episode', 'url', 'type', 'label', 'audio', 'updatedAt']);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(streamKey) && isOwner(userId);
+      }
+    }
+  }
+}
