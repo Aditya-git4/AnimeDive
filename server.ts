@@ -3,7 +3,6 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer as createViteServer } from 'vite';
 import {
   StreamError,
   fetchSubtitle,
@@ -148,7 +147,7 @@ function normalizeMedia(raw: Record<string, unknown>) {
   };
 }
 
-async function createApp() {
+export function createApiApp() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -514,9 +513,11 @@ async function createApp() {
       res.status(400).json({ error: 'Missing stream url', code: 'invalid_request' });
       return;
     }
+    const exp = typeof req.query.exp === 'string' ? req.query.exp : undefined;
+    const sig = typeof req.query.sig === 'string' ? req.query.sig : undefined;
     const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
     try {
-      const asset = await proxyHlsAsset(url, range);
+      const asset = await proxyHlsAsset(url, range, exp, sig);
       res.status(asset.status);
       res.setHeader('Content-Type', asset.contentType);
       res.setHeader('Cache-Control', asset.isPlaylist ? 'no-store' : 'public, max-age=3600');
@@ -535,8 +536,10 @@ async function createApp() {
       res.status(400).json({ error: 'Missing subtitle url', code: 'invalid_request' });
       return;
     }
+    const exp = typeof req.query.exp === 'string' ? req.query.exp : undefined;
+    const sig = typeof req.query.sig === 'string' ? req.query.sig : undefined;
     try {
-      const subtitle = await fetchSubtitle(url);
+      const subtitle = await fetchSubtitle(url, exp, sig);
       res.setHeader('Content-Type', subtitle.contentType);
       res.setHeader('Cache-Control', 'public, max-age=1800');
       res.send(subtitle.body);
@@ -569,10 +572,16 @@ async function createApp() {
     }
   });
 
+  return app;
+}
+
+async function createApp() {
+  const app = createApiApp();
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(__dirname, 'dist');
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -594,7 +603,9 @@ async function createApp() {
   });
 }
 
-createApp().catch((err) => {
-  console.error('Failed to start Anime Type server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  createApp().catch((err) => {
+    console.error('Failed to start Anime Type server:', err);
+    process.exit(1);
+  });
+}

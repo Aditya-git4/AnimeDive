@@ -85,6 +85,7 @@ export interface StreamTrack {
   label: string;
   kind: string;
   default?: boolean;
+  proxiedUrl?: string;
 }
 
 export interface ResolvedEpisodeStream {
@@ -116,6 +117,41 @@ const inflight = new Map<string, Promise<unknown>>();
 const subtitleAllowList = new Map<string, number>();
 // Hosts that served a stream URL resolved through the provider. The HLS proxy only fetches from these.
 const streamHostAllowList = new Set<string>();
+
+// Stateless HMAC signing so proxied HLS playlists, segments, and subtitles work
+// across ephemeral serverless containers (e.g. Vercel) without shared memory.
+const PROXY_SIGN_SECRET =
+  process.env.PROXY_SIGN_SECRET || process.env.STREAM_PROXY_SECRET || 'anime-type-stateless-proxy-v1';
+
+function computeProxySignature(url: string, exp: number): string {
+  return crypto
+    .createHmac('sha256', PROXY_SIGN_SECRET)
+    .update(`${url}|${exp}`)
+    .digest('base64url');
+}
+
+function verifyProxySignature(url: string, expRaw?: string, sig?: string): boolean {
+  if (!expRaw || !sig) return false;
+  const exp = Number(expRaw);
+  if (!Number.isFinite(exp) || Date.now() > exp) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  } catch {
+    return false;
+  }
+  const expected = computeProxySignature(url, exp);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function proxiedSubtitleUrlServer(url: string): string {
+  const exp = Date.now() + 2 * 60 * 60 * 1000;
+  const sig = computeProxySignature(url, exp);
+  return `/api/stream/subtitle?url=${encodeURIComponent(url)}&exp=${exp}&sig=${encodeURIComponent(sig)}`;
+}
 
 function cacheGet<T>(key: string): T | null {
   const hit = cache.get(key);
@@ -1008,7 +1044,10 @@ async function resolveEpisodeInternal(
       audio,
       updatedAt: Date.now(),
     },
-    subtitles: stream.tracks,
+    subtitles: stream.tracks.map((t) => ({
+      ...t,
+      proxiedUrl: proxiedSubtitleUrlServer(t.file),
+    })),
     intro: stream.intro,
     outro: stream.outro,
     image: stream.image,
@@ -1040,8 +1079,12 @@ export function isAllowedSubtitleUrl(url: string): boolean {
   return true;
 }
 
-export async function fetchSubtitle(url: string): Promise<{ body: string; contentType: string }> {
-  if (!isAllowedSubtitleUrl(url)) {
+export async function fetchSubtitle(
+  url: string,
+  exp?: string,
+  sig?: string
+): Promise<{ body: string; contentType: string }> {
+  if (!isAllowedSubtitleUrl(url) && !verifyProxySignature(url, exp, sig)) {
     throw new StreamError('invalid_request', 'Subtitle URL is not recognized or has expired', 403);
   }
   const res = await httpGet(url, { referer: `${MEGAPLAY_BASE}/`, headers: { Accept: '*/*' } });
@@ -1065,7 +1108,9 @@ function registerStreamUrl(rawUrl: string): void {
 }
 
 export function proxiedHlsUrl(url: string): string {
-  return `/api/stream/hls?url=${encodeURIComponent(url)}`;
+  const exp = Date.now() + 2 * 60 * 60 * 1000;
+  const sig = computeProxySignature(url, exp);
+  return `/api/stream/hls?url=${encodeURIComponent(url)}&exp=${exp}&sig=${encodeURIComponent(sig)}`;
 }
 
 function isAllowedStreamUrl(rawUrl: string): boolean {
@@ -1151,8 +1196,13 @@ async function fetchStreamAsset(url: string, rangeHeader?: string): Promise<RawS
   }
 }
 
-export async function proxyHlsAsset(url: string, rangeHeader?: string): Promise<ProxiedHlsAsset> {
-  if (!isAllowedStreamUrl(url)) {
+export async function proxyHlsAsset(
+  url: string,
+  rangeHeader?: string,
+  exp?: string,
+  sig?: string
+): Promise<ProxiedHlsAsset> {
+  if (!isAllowedStreamUrl(url) && !verifyProxySignature(url, exp, sig)) {
     throw new StreamError('invalid_request', 'Stream URL is not recognized or has expired', 403);
   }
   try {

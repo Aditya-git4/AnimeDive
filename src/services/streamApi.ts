@@ -27,6 +27,7 @@ export interface StreamSubtitleTrack {
   label: string;
   kind: string;
   default?: boolean;
+  proxiedUrl?: string;
 }
 
 export interface EpisodeStreamResponse {
@@ -128,5 +129,5 @@ export async function fetchEpisodeStream(
 }
 
 export function proxiedSubtitleUrl(track: StreamSubtitleTrack): string {
-  return `/api/stream/subtitle?url=${encodeURIComponent(track.file)}`;
+  return track.proxiedUrl || `/api/stream/subtitle?url=${encodeURIComponent(track.file)}`;
 }
