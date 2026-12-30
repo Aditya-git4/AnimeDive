@@ -37,11 +37,17 @@ function getCached<T>(key: string): T | null {
 }
 
 function setCached(key: string, data: unknown, ttlMs: number): void {
-  if (memoryCache.size > 200) {
+  const now = Date.now();
+  if (memoryCache.size >= 200) {
+    for (const [k, v] of memoryCache) {
+      if (now > v.expiresAt) memoryCache.delete(k);
+    }
+  }
+  if (memoryCache.size >= 200) {
     const firstKey = memoryCache.keys().next().value;
     if (firstKey) memoryCache.delete(firstKey);
   }
-  memoryCache.set(key, { data, expiresAt: Date.now() + ttlMs });
+  memoryCache.set(key, { data, expiresAt: now + ttlMs });
 }
 
 async function queryAniList(query: string, variables: Record<string, unknown> = {}) {

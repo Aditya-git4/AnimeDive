@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Play, Trash2 } from 'lucide-react';
+import { BRAND_LOGO_PATH } from '../data/fallbackAnime';
 import type { AnimeMedia, WatchHistoryEntry } from '../types/anime';
 import { formatTimecode } from '../services/storage';
 import { AnimeCard } from '../components/AnimeCard';
 import { SafeImage } from '../components/SafeImage';
 
 interface HistoryViewProps {
+  isGuest?: boolean;
   history: WatchHistoryEntry[];
   watchlistItems: AnimeMedia[];
   watchlistIds: number[];
@@ -17,9 +19,11 @@ interface HistoryViewProps {
   onPlayAnime: (media: AnimeMedia, episode?: number) => void;
   onToggleSave: (media: AnimeMedia) => void;
   onOpenDiscover: () => void;
+  onSignIn?: () => void;
 }
 
 export function HistoryView({
+  isGuest = false,
   history,
   watchlistItems,
   watchlistIds,
@@ -30,8 +34,57 @@ export function HistoryView({
   onPlayAnime,
   onToggleSave,
   onOpenDiscover,
+  onSignIn,
 }: HistoryViewProps) {
   const [tab, setTab] = useState<'history' | 'watchlist'>('history');
+
+  if (isGuest) {
+    return (
+      <div className="space-y-6 pb-10">
+        <div className="space-y-1">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[#0E1117] sm:text-3xl dark:text-white">
+            Your Library
+          </h1>
+          <p className="text-sm text-[#525B70] dark:text-[#9AA3B5]">
+            Sign in to save bookmarks, track watch history, and get personalized picks.
+          </p>
+        </div>
+
+        <div className="glass-panel flex flex-col items-center rounded-3xl px-6 py-14 text-center">
+          <div className="mb-4 h-20 w-20 overflow-hidden rounded-full shadow-lg ring-2 ring-[#FF5A5F]/50">
+            <img
+              src={BRAND_LOGO_PATH}
+              alt="Anime Type mascot"
+              draggable={false}
+              className="h-full w-full scale-[1.28] object-cover select-none"
+            />
+          </div>
+          <p className="font-display text-xl font-bold text-[#0E1117] dark:text-white">
+            Sign in to unlock your library
+          </p>
+          <p className="mx-auto mt-2 max-w-md text-sm text-[#525B70] dark:text-[#9AA3B5]">
+            Bookmark your favorite anime, pick up episodes right where you paused, and get recommendations tailored to your watch time.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="rounded-full bg-[#FF5A5F] px-7 py-2.5 text-xs font-semibold text-white shadow-sm transition-transform hover:bg-[#FF7074] active:scale-95"
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={onOpenDiscover}
+              className="rounded-full bg-black/[0.06] px-6 py-2.5 text-xs font-semibold text-[#0E1117] transition-colors hover:bg-black/[0.11] dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]"
+            >
+              Browse Anime
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 pb-10">

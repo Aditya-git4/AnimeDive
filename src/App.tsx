@@ -59,6 +59,7 @@ import { BrandIcon } from './components/BrandIcon';
 import { AccountSheet } from './components/AccountSheet';
 import { AnimeDetailSheet } from './components/AnimeDetailSheet';
 import { SearchOverlay } from './components/SearchOverlay';
+import { SignInMascotReminder } from './components/SignInMascotReminder';
 import { HomeView } from './views/HomeView';
 import { DiscoverView } from './views/DiscoverView';
 import { ScheduleView } from './views/ScheduleView';
@@ -98,6 +99,8 @@ export default function App() {
   const [watchEpisode, setWatchEpisode] = useState(1);
   const [watchLoading, setWatchLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [signInPromptTrigger, setSignInPromptTrigger] = useState(0);
+  const [signInPromptMsg, setSignInPromptMsg] = useState<string | null>(null);
 
   // Streaming provider state (gogoanime.com.by -> MegaPlay HLS)
   const [watchAudio, setWatchAudio] = useState<StreamAudio>('sub');
@@ -261,6 +264,11 @@ export default function App() {
 
   const handleToggleSave = useCallback(
     (media: AnimeMedia) => {
+      if (user.isGuest) {
+        setSignInPromptMsg('Sign in to bookmark your favorite anime!');
+        setSignInPromptTrigger((n) => n + 1);
+        return;
+      }
       const willSave = !userData.watchlist.includes(media.id);
       setUserData((prev) => toggleWatchlistItem(prev, media.id));
       showToast(willSave ? 'Saved to watchlist' : 'Removed from watchlist');
@@ -268,7 +276,7 @@ export default function App() {
         void setCloudWatchlistItem(firebaseUser.uid, media, willSave).catch(() => {});
       }
     },
-    [userData.watchlist, showToast, authReady, firebaseUser]
+    [user.isGuest, userData.watchlist, showToast, authReady, firebaseUser]
   );
 
   const handlePlayAnime = useCallback(
@@ -417,7 +425,7 @@ export default function App() {
 
   const handleProgress = useCallback(
     (currentTime: number, duration: number, audio: StreamAudio) => {
-      if (!watchMedia || duration <= 0) return;
+      if (user.isGuest || !watchMedia || duration <= 0) return;
       const completed = currentTime / duration >= 0.92;
       const entry: WatchHistoryEntry = {
         animeId: watchMedia.id,
@@ -443,7 +451,7 @@ export default function App() {
         }
       }
     },
-    [watchMedia, watchEpisode, authReady, firebaseUser]
+    [user.isGuest, watchMedia, watchEpisode, authReady, firebaseUser]
   );
 
   const handleGoogleSignIn = async () => {
@@ -643,6 +651,7 @@ export default function App() {
 
               {activeView === 'history' && (
                 <HistoryView
+                  isGuest={user.isGuest}
                   history={userData.history}
                   watchlistItems={watchlistItems}
                   watchlistIds={userData.watchlist}
@@ -653,6 +662,7 @@ export default function App() {
                   onPlayAnime={handlePlayAnime}
                   onToggleSave={handleToggleSave}
                   onOpenDiscover={() => navigate('discover')}
+                  onSignIn={() => setAccountOpen(true)}
                 />
               )}
 
@@ -768,6 +778,17 @@ export default function App() {
               ? userData.history.find((h) => h.animeId === selectedAnime.id)
               : undefined
           }
+        />
+
+        <SignInMascotReminder
+          isGuest={user.isGuest}
+          isWatching={activeView === 'watch'}
+          promptTrigger={signInPromptTrigger}
+          promptMessage={signInPromptMsg}
+          onSignIn={() => {
+            setSignInPromptMsg(null);
+            setAccountOpen(true);
+          }}
         />
 
         <AnimatePresence>

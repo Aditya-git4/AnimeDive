@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion';
 import { CalendarDays, Compass, History, Home, Search, User } from 'lucide-react';
 import type { AppView, UserProfile } from '../types/anime';
-import { BrandIcon } from './BrandIcon';
+import { AnimatedBrandLogo } from './AnimatedBrandLogo';
 
 interface HeaderNavProps {
   activeView: AppView;
@@ -36,17 +36,14 @@ export function HeaderNav({
     <>
       <header className="glass-bar sticky top-0 z-40 h-14 border-b pt-safe">
         <div className="mx-auto flex h-full max-w-[1380px] items-center justify-between gap-2.5 px-3.5 sm:gap-6 sm:px-6 lg:gap-8 lg:px-8">
-          {/* Zone 1: Brand mark */}
+          {/* Zone 1: Animated Brand mark (TV on desktop, Phone on mobile) */}
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="flex shrink-0 items-center gap-2 whitespace-nowrap transition-transform active:scale-[0.97] sm:gap-2.5"
+            className="flex shrink-0 items-center whitespace-nowrap transition-transform active:scale-[0.97]"
             aria-label="Anime Type Home"
           >
-            <BrandIcon size={30} />
-            <span className="font-display text-[16px] font-bold tracking-tight text-[#0E1117] sm:text-[17px] dark:text-[#F4F5F8]">
-              Anime Type
-            </span>
+            <AnimatedBrandLogo />
           </button>
 
           {/* Zone 2: Clean single-line text nav links */}

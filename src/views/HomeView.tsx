@@ -7,9 +7,10 @@ import {
   Clock,
   Info,
   Play,
+  RefreshCw,
   SlidersHorizontal,
 } from 'lucide-react';
-import { HERO_BACKDROP_PATH } from '../data/fallbackAnime';
+import { HERO_BACKDROP_PATH, BRAND_LOGO_PATH } from '../data/fallbackAnime';
 import type {
   AnimeMedia,
   HomeCatalogResponse,
@@ -17,6 +18,8 @@ import type {
   WatchHistoryEntry,
 } from '../types/anime';
 import { getDisplayTitle, stripHtml } from '../types/anime';
+import { searchAnime } from '../services/animeApi';
+import { buildTasteProfile, computeRecommendations } from '../services/recommendations';
 import { formatCountdown, formatTimecode } from '../services/storage';
 import { AnimeCard } from '../components/AnimeCard';
 import { HorizontalCarousel } from '../components/HorizontalCarousel';
@@ -58,6 +61,10 @@ export function HomeView({
   });
   const [isPaused, setIsPaused] = useState(false);
   const [rankTab, setRankTab] = useState<'trending' | 'topRated'>('trending');
+  const [refreshSeed, setRefreshSeed] = useState(0);
+  const [extraPool, setExtraPool] = useState<AnimeMedia[]>([]);
+  const [recRefreshing, setRecRefreshing] = useState(false);
+  const lastFetchedGenreRef = useRef<string | null>(null);
   const touchStartXRef = useRef<number | null>(null);
 
   const spotlightList = useMemo(() => {
@@ -88,33 +95,103 @@ export function HomeView({
 
   const activeHero = spotlightList[heroIdx] || spotlightList[0];
 
-  // Personalized recommendations ranked by user interests + watch history genres
-  const recommended = useMemo(() => {
-    if (!catalog) return [];
-    const genreWeight = new Map<string, number>();
-    user.interests.forEach((g) => genreWeight.set(g, (genreWeight.get(g) || 0) + 3));
-    history.slice(0, 12).forEach((entry) => {
-      entry.genres.forEach((g) => genreWeight.set(g, (genreWeight.get(g) || 0) + 2));
-    });
-
-    const poolMap = new Map<number, AnimeMedia>();
-    [...catalog.trending, ...catalog.popular, ...catalog.topRated, ...catalog.movies].forEach(
-      (m) => {
-        if (!poolMap.has(m.id)) poolMap.set(m.id, m);
-      }
-    );
-
-    const scored = Array.from(poolMap.values()).map((media) => {
-      let score = (media.averageScore || 70) * 0.1;
-      media.genres.forEach((g) => {
-        score += (genreWeight.get(g) || 0) * 5;
+  // Build combined lookup map so watchlist & history entries can resolve genres
+  const knownMediaMap = useMemo(() => {
+    const map = new Map<number, AnimeMedia>();
+    if (catalog) {
+      [
+        ...catalog.trending,
+        ...catalog.popular,
+        ...catalog.topRated,
+        ...catalog.upcoming,
+        ...catalog.movies,
+      ].forEach((m) => {
+        if (!map.has(m.id)) map.set(m.id, m);
       });
-      return { media, score };
+    }
+    extraPool.forEach((m) => {
+      if (!map.has(m.id)) map.set(m.id, m);
     });
+    return map;
+  }, [catalog, extraPool]);
 
-    scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 10).map((s) => s.media);
-  }, [catalog, user.interests, history]);
+  // Identify the user's top genre from watch time, history, watchlist & interests
+  const primaryTasteGenre = useMemo(() => {
+    const profile = buildTasteProfile({
+      user,
+      history,
+      watchlist,
+      knownMedia: knownMediaMap,
+    });
+    return profile.topGenres[0] || null;
+  }, [user, history, watchlist, knownMediaMap]);
+
+  // Pull a fresh supplemental pool for the user's top genre when it shifts (signed-in users only)
+  useEffect(() => {
+    if (user.isGuest || !primaryTasteGenre || lastFetchedGenreRef.current === primaryTasteGenre) return;
+    lastFetchedGenreRef.current = primaryTasteGenre;
+    let cancelled = false;
+    searchAnime({ genre: primaryTasteGenre, sort: 'TRENDING_DESC', page: 1 })
+      .then((res) => {
+        if (!cancelled && res.items.length > 0) {
+          setExtraPool(res.items);
+        }
+      })
+      .catch(() => {
+        // Keep catalog recommendations silently if supplemental fetch fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [primaryTasteGenre]);
+
+  // Personalized recommendations refreshed by watch history, watch time, watchlist & interests
+  const recommendedResult = useMemo(() => {
+    if (!catalog) return null;
+    const candidates = [
+      ...catalog.trending,
+      ...catalog.popular,
+      ...catalog.topRated,
+      ...catalog.movies,
+      ...extraPool,
+    ];
+    return computeRecommendations({
+      candidates,
+      user,
+      history,
+      watchlist,
+      knownMedia: knownMediaMap,
+      limit: 10,
+      refreshSeed,
+    });
+  }, [catalog, extraPool, user, history, watchlist, knownMediaMap, refreshSeed]);
+
+  const recommended = recommendedResult?.items || [];
+
+  const handleRefreshRecommendations = () => {
+    setRefreshSeed((s) => s + 1);
+    setRecRefreshing(true);
+    const targetGenre = primaryTasteGenre;
+    if (targetGenre) {
+      const nextPage = (refreshSeed % 3) + 1;
+      searchAnime({ genre: targetGenre, sort: 'TRENDING_DESC', page: nextPage })
+        .then((res) => {
+          if (res.items.length > 0) {
+            setExtraPool((prev) => {
+              const merged = new Map<number, AnimeMedia>();
+              [...res.items, ...prev].forEach((m) => merged.set(m.id, m));
+              return Array.from(merged.values()).slice(0, 48);
+            });
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          window.setTimeout(() => setRecRefreshing(false), 320);
+        });
+    } else {
+      window.setTimeout(() => setRecRefreshing(false), 320);
+    }
+  };
 
   const historyMap = useMemo(() => {
     const map = new Map<number, WatchHistoryEntry>();
@@ -404,47 +481,89 @@ export function HomeView({
 
       {/* Main Content Container */}
       <div className="mx-auto max-w-[1380px] space-y-10 px-4 sm:space-y-12 sm:px-6 lg:px-8">
-        {/* 2. Top Personalized Recommendations */}
-        <HorizontalCarousel
-          title={user.isGuest ? 'Recommended For You' : `Top Picks for ${user.name}`}
-          subtitle={`Matched to ${user.interests.slice(0, 3).join(', ')}${
-            history.length > 0 ? ' and your recent watch history' : ''
-          }`}
-          action={
+        {/* 2. Top Personalized Recommendations (Sign-in gated for guests) */}
+        {user.isGuest ? (
+          <section className="glass-panel flex flex-col items-center justify-between gap-4 rounded-3xl p-5 sm:flex-row sm:p-6">
+            <div className="flex items-center gap-4">
+              <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full ring-2 ring-[#FF5A5F]/45">
+                <img
+                  src={BRAND_LOGO_PATH}
+                  alt="Anime Type mascot"
+                  draggable={false}
+                  className="h-full w-full scale-[1.28] object-cover select-none"
+                />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h2 className="font-display text-lg font-bold text-[#0E1117] sm:text-xl dark:text-white">
+                  Recommended For You
+                </h2>
+                <p className="text-sm text-[#525B70] dark:text-[#9AA3B5]">
+                  Sign in to unlock personalized picks based on your watch history, watch time, and bookmarks.
+                </p>
+              </div>
+            </div>
             <button
               type="button"
               onClick={onOpenInterests}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-black/[0.05] px-3.5 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:bg-black/[0.1] dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]"
+              className="shrink-0 rounded-full bg-[#FF5A5F] px-6 py-2.5 text-xs font-semibold text-white shadow-sm transition-transform hover:bg-[#FF7074] active:scale-95"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              Interests
+              Sign In
             </button>
-          }
-        >
-          {loading
-            ? Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="w-[156px] shrink-0 sm:w-[178px]">
-                  <div className="skeleton-shimmer aspect-[3/4] rounded-2xl" />
-                  <div className="skeleton-shimmer mt-2.5 h-4 w-4/5 rounded-md" />
-                </div>
-              ))
-            : recommended.map((media) => (
-                <div key={`rec-${media.id}`} className="snap-start">
-                  <AnimeCard
-                    media={media}
-                    compact
-                    onSelect={onSelectAnime}
-                    onQuickPlay={onPlayAnime}
-                    isSaved={watchlist.includes(media.id)}
-                    onToggleSave={onToggleSave}
-                    historyEntry={historyMap.get(media.id)}
-                  />
-                </div>
-              ))}
-        </HorizontalCarousel>
+          </section>
+        ) : (
+          <HorizontalCarousel
+            title={`Top Picks for ${user.name}`}
+            subtitle={
+              recommendedResult?.profile.signalSummary ||
+              `Matched to ${user.interests.slice(0, 3).join(', ')}`
+            }
+            action={
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRefreshRecommendations}
+                  title="Refresh personalized recommendations"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-black/[0.05] px-3 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:bg-black/[0.1] active:scale-95 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${recRefreshing ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenInterests}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-black/[0.05] px-3.5 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:bg-black/[0.1] dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Interests
+                </button>
+              </div>
+            }
+          >
+            {loading
+              ? Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="w-[156px] shrink-0 sm:w-[178px]">
+                    <div className="skeleton-shimmer aspect-[3/4] rounded-2xl" />
+                    <div className="skeleton-shimmer mt-2.5 h-4 w-4/5 rounded-md" />
+                  </div>
+                ))
+              : recommended.map((media) => (
+                  <div key={`rec-${media.id}`} className="snap-start">
+                    <AnimeCard
+                      media={media}
+                      compact
+                      onSelect={onSelectAnime}
+                      onQuickPlay={onPlayAnime}
+                      isSaved={watchlist.includes(media.id)}
+                      onToggleSave={onToggleSave}
+                      historyEntry={historyMap.get(media.id)}
+                    />
+                  </div>
+                ))}
+          </HorizontalCarousel>
+        )}
 
-        {/* 3. Continue Watching Row */}
-        {history.length > 0 && (
+        {/* 3. Continue Watching Row (signed-in users only) */}
+        {!user.isGuest && history.length > 0 && (
           <HorizontalCarousel
             title="Continue Watching"
             subtitle="Pick up right where you paused"
