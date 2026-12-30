@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Captions,
   FastForward,
   Maximize,
   Minimize,
@@ -125,6 +126,7 @@ export function CustomPlayer({
   const [showSettings, setShowSettings] = useState(false);
   const [qualityLevels, setQualityLevels] = useState<{ index: number; label: string }[]>([]);
   const [activeQuality, setActiveQuality] = useState(-1); // -1 Auto
+  const [activeSubtitle, setActiveSubtitle] = useState(-1); // -1 Off by default
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [seekFeedback, setSeekFeedback] = useState<{ dir: 'back' | 'fwd'; key: number } | null>(null);
   const [resumePromptTime, setResumePromptTime] = useState<number | null>(
@@ -144,6 +146,7 @@ export function CustomPlayer({
     setDuration(0);
     setBufferedEnd(0);
     setIsPlaying(false);
+    setActiveSubtitle(-1);
     lastSavedRef.current = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source.url, episode]);
@@ -247,12 +250,29 @@ export function CustomPlayer({
     };
   }, []);
 
+  // Keep native HTML5 textTracks synced with user subtitle choice (default Off)
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !video.textTracks) return;
+    for (let i = 0; i < video.textTracks.length; i++) {
+      video.textTracks[i].mode = i === activeSubtitle ? 'showing' : 'disabled';
+    }
+  }, [activeSubtitle, subtitles, source.url]);
+
   // Listen to native fullscreen changes (including vendor-prefixed Safari events)
   useEffect(() => {
     const onFsChange = () => {
       const nativeActive = getNativeFullscreenElement() === containerRef.current;
       setIsFullscreen(nativeActive);
-      if (getNativeFullscreenElement()) setIsPseudoFullscreen(false);
+      if (getNativeFullscreenElement()) {
+        setIsPseudoFullscreen(false);
+      } else {
+        try {
+          screen.orientation?.unlock?.();
+        } catch {
+          // ignore browsers that do not support orientation unlock
+        }
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
     document.addEventListener('webkitfullscreenchange', onFsChange);
@@ -333,12 +353,35 @@ export function CustomPlayer({
     const el = containerRef.current;
     if (!el) return;
 
+    const unlockOrientation = () => {
+      try {
+        screen.orientation?.unlock?.();
+      } catch {
+        // ignore unsupported browsers
+      }
+    };
+
+    const lockLandscape = () => {
+      try {
+        const orientation = screen.orientation as ScreenOrientation & {
+          lock?: (mode: 'landscape') => Promise<void>;
+        };
+        void orientation?.lock?.('landscape')?.catch(() => {
+          // ignore rejection on desktop / iOS Safari
+        });
+      } catch {
+        // ignore unsupported browsers
+      }
+    };
+
     if (isPseudoFullscreen) {
       setIsPseudoFullscreen(false);
+      unlockOrientation();
       return;
     }
     if (getNativeFullscreenElement()) {
       await exitNativeFullscreen();
+      unlockOrientation();
       return;
     }
 
@@ -347,9 +390,11 @@ export function CustomPlayer({
     if (await tryEnterNativeFullscreen(el)) {
       setIsFullscreen(true);
       setIsPseudoFullscreen(false);
+      lockLandscape();
       return;
     }
     setIsPseudoFullscreen(true);
+    lockLandscape();
   }, [exitNativeFullscreen, isPseudoFullscreen]);
 
   const togglePiP = useCallback(async () => {
@@ -477,11 +522,24 @@ export function CustomPlayer({
             poster={poster || undefined}
             playsInline
             preload="metadata"
-            onClick={togglePlay}
+            onClick={() => {
+              setShowControls((prev) => {
+                const next = !prev;
+                if (next) wakeControls();
+                return next;
+              });
+            }}
             onDoubleClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
-              const isLeft = e.clientX - rect.left < rect.width / 2;
-              seekBy(isLeft ? -10 : 10);
+              const ratio = (e.clientX - rect.left) / rect.width;
+              if (ratio < 0.3) {
+                seekBy(-10);
+              } else if (ratio > 0.7) {
+                seekBy(10);
+              } else {
+                togglePlay();
+                wakeControls();
+              }
             }}
             onPlay={() => {
               setIsPlaying(true);
@@ -532,7 +590,6 @@ export function CustomPlayer({
                 kind="subtitles"
                 label={track.label}
                 src={track.url}
-                default={Boolean(track.default)}
               />
             ))}
           </video>
@@ -830,6 +887,32 @@ export function CustomPlayer({
                       </button>
                     )}
 
+                    {subtitles.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSubtitle((prev) => {
+                            if (prev >= 0) return -1;
+                            const preferred = subtitles.findIndex((t) => t.default);
+                            return preferred >= 0 ? preferred : 0;
+                          });
+                        }}
+                        aria-label={activeSubtitle >= 0 ? 'Turn subtitles off' : 'Turn subtitles on'}
+                        title={
+                          activeSubtitle >= 0
+                            ? `Subtitles: ${subtitles[activeSubtitle]?.label || 'On'}`
+                            : 'Subtitles: Off'
+                        }
+                        className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors active:scale-90 ${
+                          activeSubtitle >= 0
+                            ? 'bg-[#FF5A5F]/25 text-[#FF7074] ring-1 ring-[#FF5A5F]/60'
+                            : 'text-white/80 hover:bg-white/15'
+                        }`}
+                      >
+                        <Captions className="h-4 w-4" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => setShowSettings((prev) => !prev)}
@@ -928,6 +1011,39 @@ export function CustomPlayer({
                                     }`}
                                   >
                                     {lvl.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {subtitles.length > 0 && (
+                            <div className="mb-3">
+                              <p className="mb-1.5 font-medium text-white/60">Subtitles</p>
+                              <div className="flex flex-wrap gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveSubtitle(-1)}
+                                  className={`rounded-lg px-2 py-1 text-[11px] ${
+                                    activeSubtitle === -1
+                                      ? 'bg-[#FF5A5F] text-white'
+                                      : 'bg-white/10 text-white/80 hover:bg-white/20'
+                                  }`}
+                                >
+                                  Off
+                                </button>
+                                {subtitles.map((track, idx) => (
+                                  <button
+                                    key={`${track.url}-${idx}`}
+                                    type="button"
+                                    onClick={() => setActiveSubtitle(idx)}
+                                    className={`rounded-lg px-2 py-1 text-[11px] ${
+                                      activeSubtitle === idx
+                                        ? 'bg-[#FF5A5F] text-white'
+                                        : 'bg-white/10 text-white/80 hover:bg-white/20'
+                                    }`}
+                                  >
+                                    {track.label}
                                   </button>
                                 ))}
                               </div>
