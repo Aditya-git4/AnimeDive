@@ -4,6 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
+import {
+  StreamError,
+  fetchSubtitle,
+  proxyHlsAsset,
+  resolveEpisodeStream,
+  resolveSeries,
+  type AnilistMatchMeta,
+  type StreamAudio,
+} from './server/gogoanime';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -142,6 +151,7 @@ async function createApp() {
       status: 'ok',
       service: 'Anime Type',
       metadata: 'AniList GraphQL (zero key required)',
+      streaming: 'gogoanime.com.by via MegaPlay HLS',
       tmdbEnabled: Boolean(TMDB_API_KEY),
     });
   });
@@ -377,6 +387,155 @@ async function createApp() {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Unable to fetch anime details',
       });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Streaming provider endpoints (gogoanime.com.by -> MegaPlay -> master.m3u8)
+  // ---------------------------------------------------------------------------
+
+  async function getStreamMeta(animeId: number): Promise<AnilistMatchMeta> {
+    const cacheKey = `streammeta:${animeId}`;
+    const cached = getCached<AnilistMatchMeta>(cacheKey);
+    if (cached) return cached;
+
+    const query = `
+      query StreamMeta($id: Int) {
+        Media(id: $id, type: ANIME, isAdult: false) {
+          id
+          title { romaji english native }
+          synonyms
+          format
+          episodes
+          seasonYear
+          status
+        }
+      }
+    `;
+    let data: Record<string, unknown>;
+    try {
+      data = await queryAniList(query, { id: animeId });
+    } catch (err) {
+      throw new StreamError(
+        'upstream_error',
+        err instanceof Error ? err.message : 'Unable to reach metadata provider',
+        502
+      );
+    }
+    const raw = data.Media as Record<string, unknown> | undefined;
+    if (!raw) {
+      throw new StreamError('not_found', 'Anime not found on AniList', 404);
+    }
+    const title = (raw.title || {}) as AnilistMatchMeta['title'];
+    const meta: AnilistMatchMeta = {
+      id: Number(raw.id || animeId),
+      title: {
+        romaji: typeof title.romaji === 'string' ? title.romaji : null,
+        english: typeof title.english === 'string' ? title.english : null,
+        native: typeof title.native === 'string' ? title.native : null,
+      },
+      synonyms: Array.isArray(raw.synonyms) ? raw.synonyms.map(String) : [],
+      format: typeof raw.format === 'string' ? raw.format : null,
+      episodes: typeof raw.episodes === 'number' ? raw.episodes : null,
+      seasonYear: typeof raw.seasonYear === 'number' ? raw.seasonYear : null,
+      status: typeof raw.status === 'string' ? raw.status : null,
+    };
+    setCached(cacheKey, meta, 6 * 60 * 60 * 1000);
+    return meta;
+  }
+
+  function sendStreamError(res: express.Response, err: unknown): void {
+    if (err instanceof StreamError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Streaming provider error',
+      code: 'upstream_error',
+    });
+  }
+
+  app.get('/api/stream/series', async (req, res) => {
+    const animeId = Number(req.query.animeId);
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      res.status(400).json({ error: 'Invalid animeId', code: 'invalid_request' });
+      return;
+    }
+    try {
+      const meta = await getStreamMeta(animeId);
+      const series = await resolveSeries(meta);
+      const subCount = series.episodes.filter((ep) => ep.hasSub).length;
+      const dubCount = series.episodes.filter((ep) => ep.hasDub).length;
+      res.json({
+        animeId,
+        gogoId: series.gogoId,
+        title: series.title,
+        confidence: series.confidence,
+        episodes: series.episodes,
+        counts: { total: series.episodes.length, sub: subCount, dub: dubCount },
+        source: 'gogoanime',
+      });
+    } catch (err) {
+      sendStreamError(res, err);
+    }
+  });
+
+  app.get('/api/stream/episode', async (req, res) => {
+    const animeId = Number(req.query.animeId);
+    const episode = Number(req.query.episode);
+    const audioRaw = typeof req.query.audio === 'string' ? req.query.audio.toLowerCase() : 'sub';
+    const audio: StreamAudio = audioRaw === 'dub' ? 'dub' : 'sub';
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      res.status(400).json({ error: 'Invalid animeId', code: 'invalid_request' });
+      return;
+    }
+    if (!Number.isInteger(episode) || episode <= 0) {
+      res.status(400).json({ error: 'Invalid episode', code: 'invalid_request' });
+      return;
+    }
+    try {
+      const meta = await getStreamMeta(animeId);
+      const resolved = await resolveEpisodeStream(meta, episode, audio);
+      res.json({ ...resolved, requestedAudio: audio });
+    } catch (err) {
+      sendStreamError(res, err);
+    }
+  });
+
+  app.get('/api/stream/hls', async (req, res) => {
+    const url = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!url) {
+      res.status(400).json({ error: 'Missing stream url', code: 'invalid_request' });
+      return;
+    }
+    const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+    try {
+      const asset = await proxyHlsAsset(url, range);
+      res.status(asset.status);
+      res.setHeader('Content-Type', asset.contentType);
+      res.setHeader('Cache-Control', asset.isPlaylist ? 'no-store' : 'public, max-age=3600');
+      res.setHeader('Accept-Ranges', 'bytes');
+      if (asset.contentRange) res.setHeader('Content-Range', asset.contentRange);
+      res.setHeader('Content-Length', String(asset.body.length));
+      res.end(asset.body);
+    } catch (err) {
+      sendStreamError(res, err);
+    }
+  });
+
+  app.get('/api/stream/subtitle', async (req, res) => {
+    const url = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!url) {
+      res.status(400).json({ error: 'Missing subtitle url', code: 'invalid_request' });
+      return;
+    }
+    try {
+      const subtitle = await fetchSubtitle(url);
+      res.setHeader('Content-Type', subtitle.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.send(subtitle.body);
+    } catch (err) {
+      sendStreamError(res, err);
     }
   });
 

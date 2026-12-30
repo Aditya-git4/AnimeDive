@@ -5,6 +5,7 @@ import {
   type AiringScheduleItem,
   type AnimeMedia,
   type AppView,
+  type CustomStreamSource,
   type HomeCatalogResponse,
   type StreamAudio,
   type ThemeMode,
@@ -17,6 +18,15 @@ import {
   fetchHomeCatalog,
   fetchWeeklySchedule,
 } from './services/animeApi';
+import {
+  StreamApiError,
+  fetchEpisodeStream,
+  fetchStreamSeries,
+  proxiedSubtitleUrl,
+  streamErrorMessage,
+  type EpisodeStreamResponse,
+  type StreamSeries,
+} from './services/streamApi';
 import {
   type UserDataBundle,
   createAccountProfile,
@@ -88,6 +98,29 @@ export default function App() {
   const [watchEpisode, setWatchEpisode] = useState(1);
   const [watchLoading, setWatchLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Streaming provider state (gogoanime.com.by -> MegaPlay HLS)
+  const [watchAudio, setWatchAudio] = useState<StreamAudio>('sub');
+  const [streamSource, setStreamSource] = useState<CustomStreamSource | null>(null);
+  const [streamContext, setStreamContext] = useState<{
+    animeId: number;
+    episode: number;
+    audio: StreamAudio;
+  } | null>(null);
+  const [streamSeries, setStreamSeries] = useState<StreamSeries | null>(null);
+  const [streamSubtitles, setStreamSubtitles] = useState<
+    { url: string; label: string; default?: boolean }[]
+  >([]);
+  const [streamIntro, setStreamIntro] = useState<{ start: number; end: number } | null>(null);
+  const [streamLoading, setStreamLoading] = useState(false);
+  const [streamError, setStreamError] = useState<{
+    message: string;
+    animeId: number;
+    episode: number;
+    audio: StreamAudio;
+  } | null>(null);
+  const [streamReloadNonce, setStreamReloadNonce] = useState(0);
+  const streamRequestRef = useRef(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -247,14 +280,113 @@ export default function App() {
       setWatchEpisode(episode);
       setWatchMedia(media);
       setWatchLoading(true);
+      const historyEntry = userData.history.find((h) => h.animeId === media.id);
+      setWatchAudio(historyEntry?.audio === 'dub' ? 'dub' : 'sub');
+      setStreamReloadNonce((n) => n + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
 
       const detailed = await fetchAnimeDetails(media.id);
       setWatchMedia(detailed);
       setWatchLoading(false);
     },
-    [activeView, prevView]
+    [activeView, prevView, userData.history]
   );
+
+  // Load the provider's series mapping (episode list, sub/dub availability) for the watch view.
+  useEffect(() => {
+    if (activeView !== 'watch' || !watchMedia) return;
+    const animeId = watchMedia.id;
+    let cancelled = false;
+    setStreamSeries(null);
+    fetchStreamSeries(animeId)
+      .then((series) => {
+        if (!cancelled) setStreamSeries(series);
+      })
+      .catch(() => {
+        if (!cancelled) setStreamSeries(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeView, watchMedia?.id]);
+
+  // Resolve the actual playable stream whenever the anime, episode or audio track changes.
+  useEffect(() => {
+    if (activeView !== 'watch' || !watchMedia) return;
+    const animeId = watchMedia.id;
+    const requestId = ++streamRequestRef.current;
+    const controller = new AbortController();
+    setStreamLoading(true);
+    setStreamError(null);
+    setStreamSource(null);
+    setStreamContext(null);
+    setStreamSubtitles([]);
+    setStreamIntro(null);
+
+    const run = async () => {
+      try {
+        let data: EpisodeStreamResponse;
+        try {
+          data = await fetchEpisodeStream(animeId, watchEpisode, watchAudio, controller.signal);
+        } catch (err) {
+          if (err instanceof StreamApiError && err.code === 'dub_unavailable' && watchAudio === 'dub') {
+            if (requestId !== streamRequestRef.current) return;
+            showToast('Dub is not available for this episode — switching to sub.');
+            setStreamLoading(false);
+            setWatchAudio('sub');
+            return;
+          }
+          if (err instanceof StreamApiError && err.code === 'sub_unavailable' && watchAudio === 'sub') {
+            if (requestId !== streamRequestRef.current) return;
+            showToast('Sub is not available for this episode — switching to dub.');
+            setStreamLoading(false);
+            setWatchAudio('dub');
+            return;
+          }
+          throw err;
+        }
+        if (requestId !== streamRequestRef.current) return;
+        setStreamSource({
+          url: data.source.url,
+          type: data.source.type,
+          label: data.source.label,
+          audio: data.source.audio,
+          updatedAt: data.source.updatedAt || Date.now(),
+        });
+        // Browsers can only render WebVTT tracks; ASS/SRT tracks and thumbnails are ignored.
+        const vttTracks = data.subtitles.filter(
+          (t) => !/thumbnail/i.test(t.kind) && /\.vtt(\?|$)/i.test(t.file)
+        );
+        const providerDefault = vttTracks.findIndex((t) => t.default);
+        const englishDefault = vttTracks.findIndex((t) => /\benglish\b/i.test(t.label));
+        const defaultTrackIndex =
+          providerDefault >= 0 ? providerDefault : englishDefault >= 0 ? englishDefault : 0;
+        setStreamSubtitles(
+          vttTracks.map((t, idx) => ({
+            url: proxiedSubtitleUrl(t),
+            label: t.label || 'Subtitles',
+            default: idx === defaultTrackIndex,
+          }))
+        );
+        setStreamIntro(data.intro);
+        setStreamContext({ animeId, episode: watchEpisode, audio: watchAudio });
+        setStreamLoading(false);
+        setStreamError(null);
+      } catch (err) {
+        if (controller.signal.aborted || requestId !== streamRequestRef.current) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setStreamError({
+          message: streamErrorMessage(err),
+          animeId,
+          episode: watchEpisode,
+          audio: watchAudio,
+        });
+        setStreamLoading(false);
+      }
+    };
+    void run();
+    return () => controller.abort();
+  }, [activeView, watchMedia?.id, watchEpisode, watchAudio, streamReloadNonce, showToast]);
 
   const handlePlayHistory = useCallback(
     (entry: WatchHistoryEntry) => {
@@ -425,6 +557,27 @@ export default function App() {
     ? userData.customStreams[`${watchMedia.id}:${watchEpisode}`] || null
     : null;
 
+  // Only expose stream data that belongs to the anime/episode/audio currently on screen.
+  // This closes the one-render gap between changing episodes and the resolve effect running.
+  const streamContextMatches = Boolean(
+    streamContext &&
+      watchMedia &&
+      streamContext.animeId === watchMedia.id &&
+      streamContext.episode === watchEpisode &&
+      streamContext.audio === watchAudio
+  );
+  const activeStreamSource = streamContextMatches ? streamSource : null;
+  const activeStreamSeries =
+    streamSeries && watchMedia && streamSeries.animeId === watchMedia.id ? streamSeries : null;
+  const activeStreamError =
+    streamError &&
+    watchMedia &&
+    streamError.animeId === watchMedia.id &&
+    streamError.episode === watchEpisode &&
+    streamError.audio === watchAudio
+      ? streamError.message
+      : null;
+
   const isHome = activeView === 'home';
 
   return (
@@ -509,10 +662,20 @@ export default function App() {
                   episode={watchEpisode}
                   loading={watchLoading}
                   historyEntry={currentWatchHistory}
-                  customSource={currentCustomSource}
+                  customSource={currentCustomSource || activeStreamSource}
+                  subtitles={currentCustomSource || !streamContextMatches ? [] : streamSubtitles}
+                  intro={currentCustomSource || !streamContextMatches ? null : streamIntro}
+                  streamLoading={
+                    streamLoading && !currentCustomSource && !activeStreamSource && !activeStreamError
+                  }
+                  streamError={activeStreamError}
+                  streamSeries={activeStreamSeries}
+                  audio={watchAudio}
                   isSaved={watchMedia ? userData.watchlist.includes(watchMedia.id) : false}
                   onBack={() => navigate(prevView)}
                   onEpisodeChange={setWatchEpisode}
+                  onAudioChange={setWatchAudio}
+                  onRetryStream={() => setStreamReloadNonce((n) => n + 1)}
                   onProgress={handleProgress}
                   onToggleSave={handleToggleSave}
                   onSelectAnime={setSelectedAnime}

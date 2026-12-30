@@ -25,6 +25,10 @@ interface CustomPlayerProps {
   source: CustomStreamSource;
   initialTime?: number;
   audio: StreamAudio;
+  subtitles?: { url: string; label: string; default?: boolean }[];
+  intro?: { start: number; end: number } | null;
+  subAvailable?: boolean;
+  dubAvailable?: boolean;
   theaterMode: boolean;
   autoNext: boolean;
   hasNextEpisode: boolean;
@@ -43,6 +47,42 @@ function detectStreamKind(url: string, declared: CustomStreamSource['type']): 'h
   return 'embed';
 }
 
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
+type FullscreenElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+
+function getNativeFullscreenElement(): Element | null {
+  const doc = document as FullscreenDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+async function tryEnterNativeFullscreen(el: HTMLElement): Promise<boolean> {
+  const request =
+    el.requestFullscreen?.bind(el) ??
+    (el as FullscreenElement).webkitRequestFullscreen?.bind(el);
+  if (!request) return false;
+
+  let timer: number | undefined;
+  try {
+    await Promise.race([
+      Promise.resolve(request()),
+      new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, 450);
+      }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
+  return getNativeFullscreenElement() === el;
+}
+
 export function CustomPlayer({
   title,
   episode,
@@ -50,6 +90,10 @@ export function CustomPlayer({
   source,
   initialTime = 0,
   audio,
+  subtitles = [],
+  intro = null,
+  subAvailable = true,
+  dubAvailable = true,
   theaterMode,
   autoNext,
   hasNextEpisode,
@@ -76,6 +120,7 @@ export function CustomPlayer({
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [qualityLevels, setQualityLevels] = useState<{ index: number; label: string }[]>([]);
@@ -85,16 +130,23 @@ export function CustomPlayer({
   const [resumePromptTime, setResumePromptTime] = useState<number | null>(
     initialTime > 12 ? initialTime : null
   );
+  const [retryNonce, setRetryNonce] = useState(0);
+  const hlsMediaRecoveredRef = useRef(false);
+  const hlsNetworkRetriedRef = useRef(false);
 
-  // Sync resume prompt when episode changes
+  // Reset per-playback state only when the stream or episode actually changes.
+  // `initialTime` comes from watch history and updates every few seconds while
+  // playing; depending on it here would reset the timeline back to 0:00.
   useEffect(() => {
     setResumePromptTime(initialTime > 12 ? initialTime : null);
     setErrorMsg(null);
     setCurrentTime(0);
     setDuration(0);
     setBufferedEnd(0);
+    setIsPlaying(false);
     lastSavedRef.current = 0;
-  }, [source.url, episode, initialTime]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source.url, episode]);
 
   // Attach HLS / MP4 source
   useEffect(() => {
@@ -109,6 +161,8 @@ export function CustomPlayer({
     setErrorMsg(null);
     setQualityLevels([]);
     setActiveQuality(-1);
+    hlsMediaRecoveredRef.current = false;
+    hlsNetworkRetriedRef.current = false;
 
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -120,6 +174,9 @@ export function CustomPlayer({
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
+          manifestLoadingTimeOut: 20000,
+          manifestLoadingMaxRetry: 2,
+          fragLoadingMaxRetry: 3,
         });
         hlsRef.current = hls;
         hls.loadSource(source.url);
@@ -133,12 +190,28 @@ export function CustomPlayer({
           setQualityLevels(levels);
         });
         hls.on(Hls.Events.ERROR, (_e, data) => {
-          if (data.fatal) {
-            setIsBuffering(false);
-            setErrorMsg(
-              'Unable to load playback right now. Please try again in a moment.'
-            );
+          if (!data.fatal) return;
+          // Transient network hiccup: try reloading the stream once before surfacing an error.
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hlsNetworkRetriedRef.current) {
+            hlsNetworkRetriedRef.current = true;
+            try {
+              hls.startLoad();
+              return;
+            } catch {
+              // fall through to the error state
+            }
           }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !hlsMediaRecoveredRef.current) {
+            hlsMediaRecoveredRef.current = true;
+            try {
+              hls.recoverMediaError();
+              return;
+            } catch {
+              // fall through to the error state
+            }
+          }
+          setIsBuffering(false);
+          setErrorMsg('Unable to load playback right now. Please try again in a moment.');
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = source.url;
@@ -155,7 +228,7 @@ export function CustomPlayer({
         hlsRef.current = null;
       }
     };
-  }, [source.url, kind]);
+  }, [source.url, kind, retryNonce]);
 
   // Keep controls auto-hiding smoothly while playing
   const wakeControls = useCallback(() => {
@@ -174,12 +247,30 @@ export function CustomPlayer({
     };
   }, []);
 
-  // Listen to fullscreen changes
+  // Listen to native fullscreen changes (including vendor-prefixed Safari events)
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFsChange = () => {
+      const nativeActive = getNativeFullscreenElement() === containerRef.current;
+      setIsFullscreen(nativeActive);
+      if (getNativeFullscreenElement()) setIsPseudoFullscreen(false);
+    };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
   }, []);
+
+  // Lock page scrolling while the fallback fullscreen overlay is active
+  useEffect(() => {
+    if (!isPseudoFullscreen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isPseudoFullscreen]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -205,6 +296,18 @@ export function CustomPlayer({
     [kind, wakeControls]
   );
 
+  const skipIntro = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (intro && intro.end > 0) {
+      video.currentTime = intro.end;
+      setCurrentTime(intro.end);
+      wakeControls();
+    } else {
+      seekBy(85);
+    }
+  }, [intro, seekBy, wakeControls]);
+
   const toggleMute = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -213,19 +316,41 @@ export function CustomPlayer({
     setIsMuted(next);
   }, [isMuted]);
 
-  const toggleFullscreen = useCallback(async () => {
-    const el = containerRef.current;
-    if (!el) return;
+  const exitNativeFullscreen = useCallback(async () => {
+    const doc = document as FullscreenDocument;
     try {
-      if (!document.fullscreenElement) {
-        await el.requestFullscreen();
-      } else {
-        await document.exitFullscreen();
+      if (doc.exitFullscreen) {
+        await doc.exitFullscreen();
+      } else if (doc.webkitExitFullscreen) {
+        await doc.webkitExitFullscreen();
       }
     } catch {
       // ignore
     }
   }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    if (isPseudoFullscreen) {
+      setIsPseudoFullscreen(false);
+      return;
+    }
+    if (getNativeFullscreenElement()) {
+      await exitNativeFullscreen();
+      return;
+    }
+
+    // Try the native Fullscreen API first, then fall back to a fixed in-app
+    // fullscreen overlay for browsers/webviews that deny or lack it.
+    if (await tryEnterNativeFullscreen(el)) {
+      setIsFullscreen(true);
+      setIsPseudoFullscreen(false);
+      return;
+    }
+    setIsPseudoFullscreen(true);
+  }, [exitNativeFullscreen, isPseudoFullscreen]);
 
   const togglePiP = useCallback(async () => {
     const video = videoRef.current;
@@ -245,6 +370,11 @@ export function CustomPlayer({
   useEffect(() => {
     if (kind === 'embed') return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isPseudoFullscreen) {
+        e.preventDefault();
+        setIsPseudoFullscreen(false);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (e.code === 'Space' || e.key.toLowerCase() === 'k') {
@@ -266,7 +396,7 @@ export function CustomPlayer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [kind, togglePlay, seekBy, toggleFullscreen, toggleMute]);
+  }, [kind, isPseudoFullscreen, togglePlay, seekBy, toggleFullscreen, toggleMute]);
 
   const handleTimeUpdate = () => {
     const video = videoRef.current;
@@ -306,14 +436,20 @@ export function CustomPlayer({
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
+  const showSkipIntro = !intro || (currentTime >= intro.start - 1 && currentTime < intro.end - 2);
+  const fullscreenActive = isFullscreen || isPseudoFullscreen;
 
   return (
     <div
       ref={containerRef}
       onMouseMove={wakeControls}
       onMouseLeave={() => isPlaying && !showSettings && setShowControls(false)}
-      className={`group relative w-full overflow-hidden rounded-3xl bg-black shadow-2xl shadow-black/40 ring-1 ring-white/10 select-none ${
-        theaterMode ? 'aspect-[21/9] max-h-[76vh]' : 'aspect-video'
+      className={`player-shell group w-full select-none overflow-hidden bg-black ${
+        fullscreenActive
+          ? 'fixed inset-0 z-[100] h-[100dvh] w-screen rounded-none'
+          : `relative rounded-3xl shadow-2xl shadow-black/40 ring-1 ring-white/10 ${
+              theaterMode ? 'aspect-[21/9] max-h-[76vh]' : 'aspect-video'
+            }`
       }`}
     >
       {kind === 'embed' ? (
@@ -367,6 +503,12 @@ export function CustomPlayer({
                 videoRef.current.playbackRate = playbackRate;
               }
             }}
+            onDurationChange={() => {
+              const nextDuration = videoRef.current?.duration;
+              if (typeof nextDuration === 'number' && Number.isFinite(nextDuration) && nextDuration > 0) {
+                setDuration(nextDuration);
+              }
+            }}
             onTimeUpdate={handleTimeUpdate}
             onEnded={() => {
               setIsPlaying(false);
@@ -383,7 +525,17 @@ export function CustomPlayer({
               setErrorMsg('Unable to play this video right now. Please try again.');
             }}
             className="h-full w-full cursor-pointer object-contain"
-          />
+          >
+            {subtitles.map((track, idx) => (
+              <track
+                key={`${track.url}-${idx}`}
+                kind="subtitles"
+                label={track.label}
+                src={track.url}
+                default={Boolean(track.default)}
+              />
+            ))}
+          </video>
 
           {/* Buffering Spinner */}
           <AnimatePresence>
@@ -459,6 +611,14 @@ export function CustomPlayer({
           {errorMsg && (
             <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-black/85 p-6 text-center backdrop-blur-md">
               <p className="max-w-md text-sm text-white/90">{errorMsg}</p>
+              <button
+                type="button"
+                onClick={() => setRetryNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#FF5A5F] px-4 py-2 text-xs font-semibold text-white transition-transform active:scale-95 hover:bg-[#FF7074]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Try again
+              </button>
             </div>
           )}
 
@@ -483,20 +643,33 @@ export function CustomPlayer({
 
                 <div className="flex shrink-0 items-center gap-2">
                   <div className="flex items-center rounded-full bg-white/15 p-0.5 backdrop-blur-md">
-                    {(['sub', 'dub'] as StreamAudio[]).map((track) => (
-                      <button
-                        key={track}
-                        type="button"
-                        onClick={() => onAudioChange(track)}
-                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase transition-colors ${
-                          audio === track
-                            ? 'bg-white text-black'
-                            : 'text-white/80 hover:text-white'
-                        }`}
-                      >
-                        {track}
-                      </button>
-                    ))}
+                    {(['sub', 'dub'] as StreamAudio[]).map((track) => {
+                      const unavailable = track === 'sub' ? !subAvailable : !dubAvailable;
+                      return (
+                        <button
+                          key={track}
+                          type="button"
+                          disabled={unavailable}
+                          title={
+                            unavailable
+                              ? `${track.toUpperCase()} is not available for this episode`
+                              : undefined
+                          }
+                          onClick={() => {
+                            if (!unavailable && audio !== track) onAudioChange(track);
+                          }}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase transition-colors ${
+                            unavailable
+                              ? 'cursor-not-allowed text-white/30'
+                              : audio === track
+                              ? 'bg-white text-black'
+                              : 'text-white/80 hover:text-white'
+                          }`}
+                        >
+                          {track}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </motion.div>
@@ -646,14 +819,16 @@ export function CustomPlayer({
                   </div>
 
                   <div className="relative flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => seekBy(85)}
-                      className="hidden items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25 sm:inline-flex"
-                    >
-                      <FastForward className="h-3 w-3" />
-                      Skip Intro
-                    </button>
+                    {showSkipIntro && (
+                      <button
+                        type="button"
+                        onClick={skipIntro}
+                        className="hidden items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25 sm:inline-flex"
+                      >
+                        <FastForward className="h-3 w-3" />
+                        Skip Intro
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -687,10 +862,10 @@ export function CustomPlayer({
                     <button
                       type="button"
                       onClick={toggleFullscreen}
-                      aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                      aria-label={fullscreenActive ? 'Exit fullscreen' : 'Fullscreen'}
                       className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/15 active:scale-90"
                     >
-                      {isFullscreen ? (
+                      {fullscreenActive ? (
                         <Minimize className="h-4 w-4" />
                       ) : (
                         <Maximize className="h-4 w-4" />

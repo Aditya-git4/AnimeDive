@@ -159,6 +159,18 @@ input[type="range"].player-slider:hover::-webkit-slider-thumb {
   transform: scale(1.18);
 }
 
+/* Make the player fill the screen cleanly while in native fullscreen */
+.player-shell:fullscreen,
+.player-shell:-webkit-full-screen {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #000;
+}
+
 /* Subtle neutral focus styling (no harsh red box outlines on inputs) */
 button:focus-visible,
 a:focus-visible,
