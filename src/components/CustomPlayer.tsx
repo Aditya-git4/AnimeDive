@@ -487,8 +487,12 @@ export function CustomPlayer({
   return (
     <div
       ref={containerRef}
-      onMouseMove={wakeControls}
-      onMouseLeave={() => isPlaying && !showSettings && setShowControls(false)}
+      onPointerMove={(e) => {
+        if (e.pointerType === 'mouse') wakeControls();
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse' && isPlaying && !showSettings) setShowControls(false);
+      }}
       className={`player-shell group w-full select-none overflow-hidden bg-black ${
         fullscreenActive
           ? 'fixed inset-0 z-[100] h-[100dvh] w-screen rounded-none'
@@ -525,8 +529,12 @@ export function CustomPlayer({
             onClick={() => {
               setShowControls((prev) => {
                 const next = !prev;
-                if (next) wakeControls();
-                else setShowSettings(false);
+                if (next) {
+                  wakeControls();
+                } else {
+                  if (controlsTimerRef.current) window.clearTimeout(controlsTimerRef.current);
+                  setShowSettings(false);
+                }
                 return next;
               });
             }}
