@@ -13,9 +13,9 @@ export interface StreamServerOption {
 // Keep labels in sync with STREAM_SERVER_LABELS in server/gogoanime.ts.
 export const STREAM_SERVERS: readonly StreamServerOption[] = [
   { id: 'auto', label: 'Auto', hint: 'Best available' },
-  { id: 'megaplay', label: 'MegaPlay CDN 1', hint: 'Primary CDN' },
-  { id: 'megaplay-backup', label: 'MegaPlay CDN 2', hint: 'Backup CDN' },
-  { id: 'animehub', label: 'AnimeHub', hint: 'Episode mapping' },
+  { id: 'megaplay', label: 'Anime Type Server 1', hint: 'Primary' },
+  { id: 'megaplay-backup', label: 'Anime Type Server 2', hint: 'Backup' },
+  { id: 'animehub', label: 'Anime Type Server 3', hint: 'Alternate' },
 ];
 
 export function streamServerLabel(id: StreamServerId): string {

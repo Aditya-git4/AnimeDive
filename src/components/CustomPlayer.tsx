@@ -125,6 +125,10 @@ export function CustomPlayer({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
+  const [bufferSlow, setBufferSlow] = useState(false);
+  const [hasSwitchedServer, setHasSwitchedServer] = useState(false);
+  const prevServerRef = useRef(selectedServer);
+  const prevEpisodeRef = useRef(episode);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
@@ -187,6 +191,7 @@ export function CustomPlayer({
     setBufferedEnd(0);
     setIsPlaying(false);
     setActiveSubtitle(-1);
+    setBufferSlow(false);
     lastSavedRef.current = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source.url, episode, source.server?.requested]);
@@ -315,6 +320,32 @@ export function CustomPlayer({
       if (controlsTimerRef.current) window.clearTimeout(controlsTimerRef.current);
     };
   }, []);
+
+  // Track whether the user switched servers during the current episode
+  useEffect(() => {
+    if (prevEpisodeRef.current !== episode) {
+      prevEpisodeRef.current = episode;
+      prevServerRef.current = selectedServer;
+      setHasSwitchedServer(false);
+      return;
+    }
+    if (prevServerRef.current !== selectedServer) {
+      prevServerRef.current = selectedServer;
+      setHasSwitchedServer(true);
+    }
+  }, [episode, selectedServer]);
+
+  // Show a helpful server-switch or VPN hint when buffering persists
+  useEffect(() => {
+    if (!isBuffering || errorMsg) {
+      setBufferSlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setBufferSlow(true);
+    }, 6500);
+    return () => window.clearTimeout(timer);
+  }, [isBuffering, errorMsg, source.url, selectedServer]);
 
   // Keep native HTML5 textTracks synced with user subtitle choice (default Off)
   useEffect(() => {
@@ -675,16 +706,58 @@ export function CustomPlayer({
             ))}
           </video>
 
-          {/* Buffering Spinner */}
+          {/* Buffering Spinner + Smart Server / VPN Hint */}
           <AnimatePresence>
             {isBuffering && !errorMsg && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 backdrop-blur-[1px]"
+                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/25 p-4 backdrop-blur-[1px]"
               >
                 <div className="h-11 w-11 animate-spin rounded-full border-2 border-white/25 border-t-[#FF5A5F]" />
+
+                <AnimatePresence>
+                  {bufferSlow && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                      className="pointer-events-auto flex max-w-sm flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/75 px-4 py-3 text-center text-white shadow-xl backdrop-blur-md"
+                    >
+                      <p className="text-xs font-medium leading-snug text-white/95">
+                        {hasSwitchedServer
+                          ? 'Still buffering — try changing VPN, your ISP is blocking our server.'
+                          : 'Buffering slowly — try a different server.'}
+                      </p>
+                      {onServerChange && (
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
+                          {STREAM_SERVERS.filter((option) => option.id !== 'auto').map((option) => {
+                            const selected = selectedServer === option.id;
+                            return (
+                              <button
+                                key={option.id}
+                                type="button"
+                                disabled={selected || serverSwitching}
+                                onClick={() => {
+                                  setHasSwitchedServer(true);
+                                  onServerChange(option.id);
+                                }}
+                                className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold transition-colors active:scale-95 ${
+                                  selected
+                                    ? 'bg-[#FF5A5F] text-white'
+                                    : 'bg-white/12 text-white/85 hover:bg-white/25'
+                                }`}
+                              >
+                                {option.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </motion.div>
             )}
           </AnimatePresence>

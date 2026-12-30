@@ -43,9 +43,9 @@ export function isStreamServerId(value: unknown): value is StreamServerId {
 }
 
 const STREAM_SERVER_LABELS: Record<ActiveStreamServerId, string> = {
-  megaplay: 'MegaPlay CDN 1',
-  'megaplay-backup': 'MegaPlay CDN 2',
-  animehub: 'AnimeHub',
+  megaplay: 'Anime Type Server 1',
+  'megaplay-backup': 'Anime Type Server 2',
+  animehub: 'Anime Type Server 3',
 };
 
 export type StreamErrorCode =
@@ -1180,7 +1180,7 @@ async function resolveEpisodeViaAnimeHub(
       source: {
         url: iframeUrl,
         type: 'embed',
-        label: `AnimeHub · ${audio.toUpperCase()}`,
+        label: `${STREAM_SERVER_LABELS.animehub} · ${audio.toUpperCase()}`,
         audio,
         updatedAt: Date.now(),
       },
@@ -1207,7 +1207,7 @@ async function resolveEpisodeViaAnimeHub(
       // segments are fetched server-side and rewritten through /api/stream/hls.
       url: proxiedHlsUrl(finalUrl),
       type: 'hls',
-      label: `AnimeHub · ${audio.toUpperCase()}`,
+      label: `${STREAM_SERVER_LABELS.animehub} · ${audio.toUpperCase()}`,
       audio,
       updatedAt: Date.now(),
     },
