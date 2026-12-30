@@ -240,7 +240,7 @@ export function AccountSheet({
                     Portable Watch Data
                   </p>
                   <p className="mb-3 text-xs text-[#525B70] dark:text-[#9AA3B5]">
-                    Export or restore your watch history, saved stream links, and interests anytime.
+                    Export or restore your watch history, watchlist, and interests anytime.
                   </p>
                   <div className="flex flex-wrap gap-2.5">
                     <button
@@ -282,7 +282,7 @@ export function AccountSheet({
                     Cloud Sync
                   </p>
                   <p className="text-xs text-[#525B70] dark:text-[#9AA3B5]">
-                    Sign in with Google to sync your watch history, resume timestamps, interests, and saved stream links across devices.
+                    Sign in with Google to sync your watch history, resume timestamps, watchlist, and interests across devices.
                   </p>
 
                   {isCloudSignedIn ? (
@@ -326,7 +326,7 @@ export function AccountSheet({
                       onChange={(e) => setNewName(e.target.value)}
                       placeholder="Profile name..."
                       maxLength={32}
-                      className="flex-1 rounded-xl border border-black/10 bg-white/70 px-3.5 py-2.5 text-sm text-[#0E1117] placeholder:text-[#525B70]/70 focus:border-[#FF5A5F] focus:outline-none dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:placeholder:text-[#9AA3B5]/70"
+                      className="flex-1 rounded-xl border border-black/10 bg-white/70 px-3.5 py-2.5 text-sm text-[#0E1117] placeholder:text-[#525B70]/70 transition-colors focus:border-black/25 focus:outline-none dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:placeholder:text-[#9AA3B5]/70 dark:focus:border-white/25"
                     />
                     <button
                       type="submit"

@@ -111,12 +111,12 @@ export function HistoryView({
                   <motion.div
                     key={entry.animeId}
                     layout
-                    className="glass-panel flex items-center gap-4 rounded-2xl p-3.5"
+                    className="glass-panel flex items-center gap-3 rounded-2xl p-3 sm:gap-4 sm:p-3.5"
                   >
                     <button
                       type="button"
                       onClick={() => onPlayHistory(entry)}
-                      className="relative h-20 w-32 shrink-0 overflow-hidden rounded-xl"
+                      className="relative h-16 w-24 shrink-0 overflow-hidden rounded-xl sm:h-20 sm:w-32"
                     >
                       <SafeImage
                         src={entry.bannerImage || entry.coverImage}
@@ -140,16 +140,16 @@ export function HistoryView({
                       >
                         {entry.title}
                       </button>
-                      <p className="mt-0.5 text-xs text-[#525B70] tabular-nums dark:text-[#9AA3B5]">
-                        Episode {entry.episode} · {entry.audio.toUpperCase()} ·{' '}
-                        {formatTimecode(entry.currentTime)} / {formatTimecode(entry.duration)}
+                      <p className="mt-0.5 truncate text-[11px] text-[#525B70] tabular-nums sm:text-xs dark:text-[#9AA3B5]">
+                        Ep {entry.episode} · {formatTimecode(entry.currentTime)} /{' '}
+                        {formatTimecode(entry.duration)}
                       </p>
-                      <p className="mt-1 text-[11px] text-[#525B70]/80 dark:text-[#9AA3B5]/80">
-                        {pct}% watched
+                      <p className="mt-0.5 text-[11px] text-[#525B70]/80 dark:text-[#9AA3B5]/80">
+                        {pct}% watched · {entry.audio.toUpperCase()}
                       </p>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 flex-col items-center gap-1 sm:flex-row sm:gap-1.5">
                       <button
                         type="button"
                         onClick={() => onPlayHistory(entry)}
@@ -162,7 +162,7 @@ export function HistoryView({
                         type="button"
                         onClick={() => onRemoveHistory(entry.animeId)}
                         aria-label={`Remove ${entry.title} from history`}
-                        className="flex h-9 w-9 items-center justify-center rounded-full text-[#525B70] hover:bg-black/[0.06] hover:text-[#D93841] dark:text-[#9AA3B5] dark:hover:bg-white/10 dark:hover:text-[#FF7074]"
+                        className="flex h-8 w-8 items-center justify-center rounded-full text-[#525B70] hover:bg-black/[0.06] hover:text-[#D93841] sm:h-9 sm:w-9 dark:text-[#9AA3B5] dark:hover:bg-white/10 dark:hover:text-[#FF7074]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

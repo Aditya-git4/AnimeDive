@@ -3,7 +3,6 @@ import Hls from 'hls.js';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   FastForward,
-  Link2,
   Maximize,
   Minimize,
   Pause,
@@ -33,7 +32,6 @@ interface CustomPlayerProps {
   onToggleTheater: () => void;
   onToggleAutoNext: () => void;
   onNextEpisode: () => void;
-  onOpenStreamModal: () => void;
   onProgress: (currentTime: number, duration: number) => void;
 }
 
@@ -59,7 +57,6 @@ export function CustomPlayer({
   onToggleTheater,
   onToggleAutoNext,
   onNextEpisode,
-  onOpenStreamModal,
   onProgress,
 }: CustomPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -139,7 +136,7 @@ export function CustomPlayer({
           if (data.fatal) {
             setIsBuffering(false);
             setErrorMsg(
-              'This stream link could not be loaded (CORS or invalid URL). Try switching to Embed mode or pasting another source link.'
+              'Unable to load playback right now. Please try again in a moment.'
             );
           }
         });
@@ -334,16 +331,7 @@ export function CustomPlayer({
               <p className="truncate font-display text-sm font-semibold text-white">
                 {title} · Episode {episode}
               </p>
-              <p className="text-xs text-white/70">External embed stream</p>
             </div>
-            <button
-              type="button"
-              onClick={onOpenStreamModal}
-              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25"
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              Change Link
-            </button>
           </div>
         </div>
       ) : (
@@ -392,9 +380,7 @@ export function CustomPlayer({
             }}
             onError={() => {
               setIsBuffering(false);
-              setErrorMsg(
-                'Unable to decode this stream directly. Try another link or switch stream mode to Embed.'
-              );
+              setErrorMsg('Unable to play this video right now. Please try again.');
             }}
             className="h-full w-full cursor-pointer object-contain"
           />
@@ -444,25 +430,27 @@ export function CustomPlayer({
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 12 }}
-                className="absolute left-4 top-16 z-20 flex items-center gap-3 rounded-2xl border border-white/15 bg-black/75 px-4 py-2.5 text-white shadow-xl backdrop-blur-xl"
+                className="absolute inset-x-3 bottom-14 z-20 flex items-center justify-between gap-2 rounded-2xl border border-white/15 bg-black/80 px-3.5 py-2 text-white shadow-xl backdrop-blur-xl sm:inset-x-auto sm:bottom-auto sm:left-4 sm:top-16 sm:justify-start sm:gap-3 sm:px-4 sm:py-2.5"
               >
-                <span className="text-xs font-medium tabular-nums">
+                <span className="truncate text-xs font-medium tabular-nums">
                   Stopped at {formatTimecode(resumePromptTime)}
                 </span>
-                <button
-                  type="button"
-                  onClick={handleResumeNow}
-                  className="rounded-full bg-[#FF5A5F] px-3 py-1 text-xs font-semibold text-white transition-transform active:scale-95"
-                >
-                  Resume
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setResumePromptTime(null)}
-                  className="text-xs text-white/70 hover:text-white"
-                >
-                  Dismiss
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResumeNow}
+                    className="rounded-full bg-[#FF5A5F] px-3 py-1 text-xs font-semibold text-white transition-transform active:scale-95"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResumePromptTime(null)}
+                    className="text-xs text-white/70 hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -471,14 +459,6 @@ export function CustomPlayer({
           {errorMsg && (
             <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-black/85 p-6 text-center backdrop-blur-md">
               <p className="max-w-md text-sm text-white/90">{errorMsg}</p>
-              <button
-                type="button"
-                onClick={onOpenStreamModal}
-                className="inline-flex items-center gap-2 rounded-full bg-[#FF5A5F] px-5 py-2.5 text-xs font-semibold text-white transition-transform active:scale-95"
-              >
-                <Link2 className="h-4 w-4" />
-                Change Stream Link
-              </button>
             </div>
           )}
 
@@ -490,7 +470,7 @@ export function CustomPlayer({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.18 }}
-                className="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-4 bg-gradient-to-b from-black/80 via-black/35 to-transparent px-4 py-3.5 sm:px-5"
+                className="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 bg-gradient-to-b from-black/80 via-black/35 to-transparent px-3 py-2.5 sm:gap-4 sm:px-5 sm:py-3.5"
               >
                 <div className="min-w-0">
                   <p className="truncate font-display text-sm font-semibold text-white">
@@ -518,15 +498,6 @@ export function CustomPlayer({
                       </button>
                     ))}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={onOpenStreamModal}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-white/25"
-                  >
-                    <Link2 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Stream Link</span>
-                  </button>
                 </div>
               </motion.div>
             )}
@@ -558,7 +529,7 @@ export function CustomPlayer({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 8 }}
                 transition={{ duration: 0.18 }}
-                className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-4 pb-3.5 pt-10 sm:px-5"
+                className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 pb-2.5 pt-8 sm:px-5 sm:pb-3.5 sm:pt-10"
               >
                 {/* Scrub bar */}
                 <div className="relative mb-2.5 flex h-5 items-center">
@@ -590,8 +561,8 @@ export function CustomPlayer({
                 </div>
 
                 {/* Controls row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-white">
-                  <div className="flex items-center gap-1.5 sm:gap-2">
+                <div className="flex flex-nowrap items-center justify-between gap-1 text-white sm:gap-2">
+                  <div className="flex min-w-0 items-center gap-1 sm:gap-2">
                     <button
                       type="button"
                       onClick={togglePlay}
@@ -668,8 +639,9 @@ export function CustomPlayer({
                       />
                     </div>
 
-                    <span className="ml-1 font-mono text-xs text-white/85 tabular-nums">
-                      {formatTimecode(currentTime)} / {formatTimecode(duration)}
+                    <span className="ml-0.5 whitespace-nowrap font-mono text-[10px] text-white/85 tabular-nums sm:ml-1 sm:text-xs">
+                      {formatTimecode(currentTime)}
+                      <span className="hidden min-[400px]:inline"> / {formatTimecode(duration)}</span>
                     </span>
                   </div>
 

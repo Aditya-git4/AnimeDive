@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bookmark,
+  ChevronLeft,
   ChevronRight,
   Clock,
   Info,
@@ -36,6 +37,8 @@ interface HomeViewProps {
   onOpenHistory: () => void;
 }
 
+const SLIDE_DURATION_MS = 7500;
+
 export function HomeView({
   catalog,
   loading,
@@ -49,22 +52,39 @@ export function HomeView({
   onOpenSchedule,
   onOpenHistory,
 }: HomeViewProps) {
-  const [heroIdx, setHeroIdx] = useState(0);
+  const [heroState, setHeroState] = useState<{ index: number; direction: number }>({
+    index: 0,
+    direction: 1,
+  });
+  const [isPaused, setIsPaused] = useState(false);
   const [rankTab, setRankTab] = useState<'trending' | 'topRated'>('trending');
+  const touchStartXRef = useRef<number | null>(null);
 
   const spotlightList = useMemo(() => {
     if (!catalog) return [];
-    return catalog.trending.slice(0, 5);
+    return catalog.trending.slice(0, 6);
   }, [catalog]);
 
-  // Auto-advance hero gently every 8s
+  const heroIdx = spotlightList.length ? heroState.index % spotlightList.length : 0;
+
+  const goToSlide = (nextIdx: number, explicitDir?: number) => {
+    if (!spotlightList.length) return;
+    const wrapped = (nextIdx + spotlightList.length) % spotlightList.length;
+    const dir = explicitDir ?? (wrapped >= heroIdx ? 1 : -1);
+    setHeroState({ index: wrapped, direction: dir });
+  };
+
+  // Auto-advance hero spotlight like Crunchyroll / Netflix (pauses on hover)
   useEffect(() => {
-    if (spotlightList.length <= 1) return;
-    const id = window.setInterval(() => {
-      setHeroIdx((prev) => (prev + 1) % spotlightList.length);
-    }, 8000);
-    return () => window.clearInterval(id);
-  }, [spotlightList.length]);
+    if (spotlightList.length <= 1 || isPaused) return;
+    const id = window.setTimeout(() => {
+      setHeroState((prev) => ({
+        index: (prev.index + 1) % spotlightList.length,
+        direction: 1,
+      }));
+    }, SLIDE_DURATION_MS);
+    return () => window.clearTimeout(id);
+  }, [heroIdx, spotlightList.length, isPaused]);
 
   const activeHero = spotlightList[heroIdx] || spotlightList[0];
 
@@ -107,441 +127,596 @@ export function HomeView({
 
   return (
     <div className="space-y-10 pb-10 sm:space-y-12">
-      {/* 1. Hero Spotlight Carousel */}
+      {/* 1. Full-Bleed Netflix / Crunchyroll Cinematic Hero Spotlight */}
       {loading || !activeHero ? (
-        <HeroSkeleton />
+        <div className="mx-auto max-w-[1380px] px-4 pt-5 sm:px-6 lg:px-8">
+          <HeroSkeleton />
+        </div>
       ) : (
-        <section className="relative overflow-hidden rounded-3xl border border-black/[0.07] bg-[#0C0E14] shadow-xl shadow-black/15 dark:border-white/[0.09] dark:shadow-black/50">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeHero.id}
-              initial={{ opacity: 0.35, scale: 1.02 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0.35 }}
-              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-              className="relative aspect-[16/11] w-full sm:aspect-[16/8] lg:h-[450px] lg:aspect-auto"
-            >
-              <SafeImage
-                src={activeHero.bannerImage || HERO_BACKDROP_PATH}
-                alt={getDisplayTitle(activeHero)}
-                loading="eager"
-                className="h-full w-full"
-              />
-              {/* Measured contrast scrims */}
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0A0B0F] via-[#0A0B0F]/55 to-[#0A0B0F]/15" />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0A0B0F]/92 via-[#0A0B0F]/55 to-transparent" />
+        <section
+          aria-label="Featured Anime Spotlight"
+          onMouseEnter={() => setIsPaused(true)}
+          onMouseLeave={() => setIsPaused(false)}
+          onTouchStart={(e) => {
+            touchStartXRef.current = e.touches[0].clientX;
+          }}
+          onTouchEnd={(e) => {
+            if (touchStartXRef.current === null) return;
+            const delta = e.changedTouches[0].clientX - touchStartXRef.current;
+            touchStartXRef.current = null;
+            if (Math.abs(delta) > 48) {
+              goToSlide(delta < 0 ? heroIdx + 1 : heroIdx - 1, delta < 0 ? 1 : -1);
+            }
+          }}
+          className="group relative w-full overflow-hidden bg-[#0A0B0F]"
+        >
+          <div className="relative h-[470px] w-full sm:h-[550px] lg:h-[620px] xl:h-[670px]">
+            <AnimatePresence initial={false} mode="wait" custom={heroState.direction}>
+              <motion.div
+                key={activeHero.id}
+                custom={heroState.direction}
+                initial={{ opacity: 0.15, x: heroState.direction * 36 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: heroState.direction * -28 }}
+                transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0"
+              >
+                {/* Ken Burns slow cinematic drift on backdrop */}
+                <motion.div
+                  key={`bg-${activeHero.id}`}
+                  initial={{ scale: 1.02 }}
+                  animate={{ scale: 1.09 }}
+                  transition={{ duration: SLIDE_DURATION_MS / 1000 + 0.6, ease: 'linear' }}
+                  className="absolute inset-0"
+                >
+                  <SafeImage
+                    src={activeHero.bannerImage || HERO_BACKDROP_PATH}
+                    alt={getDisplayTitle(activeHero)}
+                    loading="eager"
+                    className="h-full w-full"
+                  />
+                </motion.div>
 
-              <div className="absolute inset-x-0 bottom-0 p-5 sm:p-8 lg:p-11">
-                <div className="max-w-2xl">
-                  <p className="text-xs font-medium text-white/80 tabular-nums">
-                    {[
-                      `Spotlight 0${heroIdx + 1}`,
-                      activeHero.format,
-                      activeHero.seasonYear,
-                      activeHero.averageScore
-                        ? `${(activeHero.averageScore / 10).toFixed(1)} / 10`
-                        : null,
-                      activeHero.nextAiringEpisode
-                        ? `Ep ${activeHero.nextAiringEpisode.episode} in ${formatCountdown(
-                            activeHero.nextAiringEpisode.airingAt
-                          )}`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
+                {/* Layered Netflix/Crunchyroll contrast scrims + seamless canvas blend */}
+                <div className="absolute inset-0 bg-gradient-to-r from-[#0A0B0F]/95 via-[#0A0B0F]/62 to-[#0A0B0F]/15" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0A0B0F] via-[#0A0B0F]/35 to-[#0A0B0F]/25" />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#F5F6FA] via-[#F5F6FA]/30 to-transparent dark:from-[#0A0B0F] dark:via-[#0A0B0F]/45" />
 
-                  <h1 className="mt-2 font-display text-2xl font-extrabold leading-[1.08] tracking-tight text-white text-balance sm:text-4xl lg:text-5xl">
-                    {getDisplayTitle(activeHero)}
-                  </h1>
-
-                  <p className="mt-3 line-clamp-2 max-w-xl text-sm leading-relaxed text-white/80 sm:line-clamp-3 sm:text-[15px]">
-                    {stripHtml(activeHero.description)}
-                  </p>
-
-                  <div className="mt-6 flex flex-wrap items-center gap-3">
-                    <motion.button
-                      whileTap={{ scale: 0.96 }}
-                      type="button"
-                      onClick={() =>
-                        onPlayAnime(
-                          activeHero,
-                          historyMap.get(activeHero.id)?.episode || 1
-                        )
-                      }
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#FF5A5F] px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#FF5A5F]/30 transition-colors hover:bg-[#FF7074]"
+                {/* Foreground Content */}
+                <div className="relative z-10 mx-auto flex h-full max-w-[1380px] flex-col justify-end px-4 pb-16 sm:px-6 sm:pb-20 lg:justify-center lg:px-8 lg:pb-24">
+                  <div className="max-w-xl xl:max-w-2xl">
+                    {/* Staggered unboxed metadata line */}
+                    <motion.p
+                      initial={{ opacity: 0, y: 12 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.38, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+                      className="text-xs font-semibold tracking-wide text-[#FF7074] tabular-nums sm:text-[13px]"
                     >
-                      <Play className="h-4 w-4" fill="currentColor" />
-                      {historyMap.get(activeHero.id) ? 'Resume Watching' : 'Watch Now'}
-                    </motion.button>
+                      <span>#{heroIdx + 1} Trending</span>
+                      {activeHero.format && (
+                        <>
+                          <span className="mx-2 text-white/45" aria-hidden="true">·</span>
+                          <span className="text-white/85">{activeHero.format}</span>
+                        </>
+                      )}
+                      {activeHero.seasonYear && (
+                        <>
+                          <span className="mx-2 text-white/45" aria-hidden="true">·</span>
+                          <span className="text-white/85">{activeHero.seasonYear}</span>
+                        </>
+                      )}
+                      {activeHero.averageScore && (
+                        <>
+                          <span className="mx-2 text-white/45" aria-hidden="true">·</span>
+                          <span className="text-white/85">
+                            {(activeHero.averageScore / 10).toFixed(1)} / 10
+                          </span>
+                        </>
+                      )}
+                      {activeHero.nextAiringEpisode && (
+                        <>
+                          <span className="mx-2 text-white/45" aria-hidden="true">·</span>
+                          <span className="text-white/85">
+                            Ep {activeHero.nextAiringEpisode.episode} in{' '}
+                            {formatCountdown(activeHero.nextAiringEpisode.airingAt)}
+                          </span>
+                        </>
+                      )}
+                    </motion.p>
 
-                    <motion.button
-                      whileTap={{ scale: 0.96 }}
-                      type="button"
-                      onClick={() => onSelectAnime(activeHero)}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/20 bg-white/12 px-5 py-2.5 text-sm font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/20"
+                    {/* Staggered Title */}
+                    <motion.h1
+                      initial={{ opacity: 0, y: 18 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.44, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+                      className="mt-3 font-display text-3xl font-extrabold leading-[1.05] tracking-tight text-white text-balance drop-shadow-sm sm:text-5xl lg:text-[3.75rem]"
                     >
-                      <Info className="h-4 w-4" />
-                      Details
-                    </motion.button>
+                      {getDisplayTitle(activeHero)}
+                    </motion.h1>
 
-                    <button
-                      type="button"
-                      onClick={() => onToggleSave(activeHero)}
-                      aria-label={
-                        watchlist.includes(activeHero.id)
-                          ? 'Remove from watchlist'
-                          : 'Save to watchlist'
-                      }
-                      className={`flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-md transition-all active:scale-90 ${
-                        watchlist.includes(activeHero.id)
-                          ? 'border-[#FF5A5F] bg-[#FF5A5F] text-white'
-                          : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
-                      }`}
+                    {/* Genres line */}
+                    {activeHero.genres.length > 0 && (
+                      <motion.p
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.4, delay: 0.17, ease: [0.16, 1, 0.3, 1] }}
+                        className="mt-3 text-xs font-medium text-white/75 sm:text-sm"
+                      >
+                        {activeHero.genres.slice(0, 4).join(' · ')}
+                      </motion.p>
+                    )}
+
+                    {/* Synopsis */}
+                    <motion.p
+                      initial={{ opacity: 0, y: 14 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.4, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      className="mt-3 line-clamp-2 max-w-xl text-sm leading-relaxed text-white/85 sm:line-clamp-3 sm:text-[15px]"
                     >
-                      <Bookmark
-                        className="h-4 w-4"
-                        fill={watchlist.includes(activeHero.id) ? 'currentColor' : 'none'}
-                      />
-                    </button>
+                      {stripHtml(activeHero.description)}
+                    </motion.p>
+
+                    {/* Action Controls */}
+                    <motion.div
+                      initial={{ opacity: 0, y: 16 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.4, delay: 0.27, ease: [0.16, 1, 0.3, 1] }}
+                      className="mt-5 flex flex-wrap items-center gap-2.5 sm:mt-7 sm:gap-3"
+                    >
+                      <motion.button
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.96 }}
+                        type="button"
+                        onClick={() =>
+                          onPlayAnime(
+                            activeHero,
+                            historyMap.get(activeHero.id)?.episode || 1
+                          )
+                        }
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#FF5A5F] px-5 py-2.5 text-sm font-bold text-white shadow-xl shadow-[#FF5A5F]/35 transition-colors hover:bg-[#FF7074] sm:min-h-[46px] sm:gap-2.5 sm:px-7"
+                      >
+                        <Play className="h-4 w-4 sm:h-4.5 sm:w-4.5" fill="currentColor" />
+                        {historyMap.get(activeHero.id) ? 'Resume Episode' : 'Start Watching'}
+                      </motion.button>
+
+                      <motion.button
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.96 }}
+                        type="button"
+                        onClick={() => onSelectAnime(activeHero)}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/25 bg-white/15 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur-xl transition-colors hover:bg-white/25 sm:min-h-[46px] sm:px-6"
+                      >
+                        <Info className="h-4 w-4" />
+                        More Info
+                      </motion.button>
+
+                      <motion.button
+                        whileTap={{ scale: 0.9 }}
+                        type="button"
+                        onClick={() => onToggleSave(activeHero)}
+                        aria-label={
+                          watchlist.includes(activeHero.id)
+                            ? 'Remove from watchlist'
+                            : 'Save to watchlist'
+                        }
+                        className={`flex h-[46px] w-[46px] items-center justify-center rounded-full border backdrop-blur-xl transition-colors ${
+                          watchlist.includes(activeHero.id)
+                            ? 'border-[#FF5A5F] bg-[#FF5A5F] text-white'
+                            : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                        }`}
+                      >
+                        <Bookmark
+                          className="h-4 w-4"
+                          fill={watchlist.includes(activeHero.id) ? 'currentColor' : 'none'}
+                        />
+                      </motion.button>
+                    </motion.div>
                   </div>
                 </div>
-              </div>
-            </motion.div>
-          </AnimatePresence>
+              </motion.div>
+            </AnimatePresence>
 
-          {/* Carousel step indicators */}
-          <div className="absolute bottom-5 right-5 z-10 hidden items-center gap-1.5 sm:flex lg:bottom-8 lg:right-8">
-            {spotlightList.map((item, idx) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setHeroIdx(idx)}
-                aria-label={`View spotlight ${idx + 1}: ${getDisplayTitle(item)}`}
-                className={`h-1.5 rounded-full transition-all duration-300 ${
-                  idx === heroIdx
-                    ? 'w-7 bg-[#FF5A5F]'
-                    : 'w-2 bg-white/40 hover:bg-white/70'
-                }`}
-              />
-            ))}
+            {/* Desktop Prev / Next Glass Arrows (reveal on hover) */}
+            <button
+              type="button"
+              onClick={() => goToSlide(heroIdx - 1, -1)}
+              aria-label="Previous featured anime"
+              className="absolute left-3 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/40 text-white opacity-0 backdrop-blur-md transition-all duration-200 hover:bg-black/65 group-hover:opacity-100 focus-visible:opacity-100 active:scale-90 lg:flex"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => goToSlide(heroIdx + 1, 1)}
+              aria-label="Next featured anime"
+              className="absolute right-3 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/40 text-white opacity-0 backdrop-blur-md transition-all duration-200 hover:bg-black/65 group-hover:opacity-100 focus-visible:opacity-100 active:scale-90 lg:flex"
+            >
+              <ChevronRight className="h-5 w-5" />
+            </button>
+
+            {/* Bottom Animated Progress Bars + Crunchyroll Preview Strip */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-7 z-20 mx-auto flex max-w-[1380px] items-end justify-between gap-6 px-4 sm:bottom-8 sm:px-6 lg:px-8">
+              <div className="pointer-events-auto flex items-center gap-2">
+                {spotlightList.map((item, idx) => {
+                  const isActive = idx === heroIdx;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => goToSlide(idx)}
+                      aria-label={`Spotlight ${idx + 1}: ${getDisplayTitle(item)}`}
+                      className={`relative h-1.5 overflow-hidden rounded-full transition-all duration-300 ${
+                        isActive ? 'w-12 bg-white/30' : 'w-5 bg-white/25 hover:bg-white/45'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.span
+                          key={`progress-${activeHero.id}`}
+                          initial={{ scaleX: 0 }}
+                          animate={{ scaleX: isPaused ? 0.5 : 1 }}
+                          transition={{
+                            duration: isPaused ? 0.2 : SLIDE_DURATION_MS / 1000,
+                            ease: 'linear',
+                          }}
+                          style={{ transformOrigin: '0% 50%' }}
+                          className="absolute inset-0 rounded-full bg-[#FF5A5F]"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Next-up miniature poster cards (wide desktop xl+ so zero overlap on 1024px laptops) */}
+              <div className="pointer-events-auto hidden items-center gap-2.5 xl:flex">
+                {spotlightList.slice(0, 5).map((item, idx) => {
+                  const isActive = idx === heroIdx;
+                  return (
+                    <button
+                      key={`thumb-${item.id}`}
+                      type="button"
+                      onClick={() => goToSlide(idx)}
+                      aria-label={`Jump to ${getDisplayTitle(item)}`}
+                      className={`relative h-16 w-28 overflow-hidden rounded-xl border transition-all duration-300 ${
+                        isActive
+                          ? 'scale-105 border-[#FF5A5F] shadow-lg shadow-[#FF5A5F]/25 ring-2 ring-[#FF5A5F]/50'
+                          : 'border-white/20 opacity-65 hover:scale-[1.03] hover:opacity-100'
+                      }`}
+                    >
+                      <SafeImage
+                        src={item.bannerImage || item.coverImage.large}
+                        alt={getDisplayTitle(item)}
+                        className="h-full w-full"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+                      <span className="absolute bottom-1 left-2 right-2 truncate text-left text-[10px] font-semibold text-white">
+                        {getDisplayTitle(item)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </section>
       )}
 
-      {/* 2. Top Personalized Recommendations (Prominent at top when signed in / guest configured) */}
-      <HorizontalCarousel
-        title={user.isGuest ? 'Recommended For You' : `Top Picks for ${user.name}`}
-        subtitle={`Matched to ${user.interests.slice(0, 3).join(', ')}${
-          history.length > 0 ? ' and your recent watch history' : ''
-        }`}
-        action={
-          <button
-            type="button"
-            onClick={onOpenInterests}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-black/[0.05] px-3.5 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:bg-black/[0.1] dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            Interests
-          </button>
-        }
-      >
-        {loading
-          ? Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="w-[156px] shrink-0 sm:w-[178px]">
-                <div className="skeleton-shimmer aspect-[3/4] rounded-2xl" />
-                <div className="skeleton-shimmer mt-2.5 h-4 w-4/5 rounded-md" />
-              </div>
-            ))
-          : recommended.map((media) => (
-              <div key={`rec-${media.id}`} className="snap-start">
-                <AnimeCard
-                  media={media}
-                  compact
-                  onSelect={onSelectAnime}
-                  onQuickPlay={onPlayAnime}
-                  isSaved={watchlist.includes(media.id)}
-                  onToggleSave={onToggleSave}
-                  historyEntry={historyMap.get(media.id)}
-                />
-              </div>
-            ))}
-      </HorizontalCarousel>
-
-      {/* 3. Continue Watching Row (only shown when user has history) */}
-      {history.length > 0 && (
+      {/* Main Content Container */}
+      <div className="mx-auto max-w-[1380px] space-y-10 px-4 sm:space-y-12 sm:px-6 lg:px-8">
+        {/* 2. Top Personalized Recommendations */}
         <HorizontalCarousel
-          title="Continue Watching"
-          subtitle="Pick up right where you paused"
+          title={user.isGuest ? 'Recommended For You' : `Top Picks for ${user.name}`}
+          subtitle={`Matched to ${user.interests.slice(0, 3).join(', ')}${
+            history.length > 0 ? ' and your recent watch history' : ''
+          }`}
           action={
             <button
               type="button"
-              onClick={onOpenHistory}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#D93841] hover:underline dark:text-[#FF7074]"
+              onClick={onOpenInterests}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-black/[0.05] px-3.5 py-1.5 text-xs font-semibold text-[#0E1117] transition-colors hover:bg-black/[0.1] dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]"
             >
-              View all
-              <ChevronRight className="h-3.5 w-3.5" />
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Interests
             </button>
           }
         >
-          {history.slice(0, 8).map((entry) => {
-            const pct =
-              entry.duration > 0
-                ? Math.min(100, Math.round((entry.currentTime / entry.duration) * 100))
-                : 0;
-            return (
-              <motion.button
-                key={entry.animeId}
-                whileHover={{ y: -3 }}
-                whileTap={{ scale: 0.97 }}
-                type="button"
-                onClick={() =>
-                  onPlayAnime(
-                    {
-                      id: entry.animeId,
-                      title: { english: entry.title, romaji: entry.title, native: null },
-                      description: '',
-                      coverImage: {
-                        extraLarge: entry.coverImage,
-                        large: entry.coverImage,
-                        color: null,
-                      },
-                      bannerImage: entry.bannerImage,
-                      format: 'TV',
-                      status: 'RELEASING',
-                      episodes: entry.totalEpisodes,
-                      duration: 24,
-                      season: null,
-                      seasonYear: null,
-                      averageScore: null,
-                      popularity: 0,
-                      genres: entry.genres,
-                      studios: [],
-                      nextAiringEpisode: null,
-                      trailer: null,
-                    },
-                    entry.episode
-                  )
-                }
-                className="glass-panel group w-[260px] shrink-0 snap-start overflow-hidden rounded-2xl text-left sm:w-[290px]"
-              >
-                <div className="relative aspect-[16/9] w-full overflow-hidden">
-                  <SafeImage
-                    src={entry.bannerImage || entry.coverImage}
-                    alt={entry.title}
-                    fallbackTitle={entry.title}
-                    className="h-full w-full transition-transform duration-500 group-hover:scale-105"
+          {loading
+            ? Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="w-[156px] shrink-0 sm:w-[178px]">
+                  <div className="skeleton-shimmer aspect-[3/4] rounded-2xl" />
+                  <div className="skeleton-shimmer mt-2.5 h-4 w-4/5 rounded-md" />
+                </div>
+              ))
+            : recommended.map((media) => (
+                <div key={`rec-${media.id}`} className="snap-start">
+                  <AnimeCard
+                    media={media}
+                    compact
+                    onSelect={onSelectAnime}
+                    onQuickPlay={onPlayAnime}
+                    isSaved={watchlist.includes(media.id)}
+                    onToggleSave={onToggleSave}
+                    historyEntry={historyMap.get(media.id)}
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
-                  <span className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-[#FF5A5F] text-white shadow-md">
-                    <Play className="ml-0.5 h-4 w-4" fill="currentColor" />
-                  </span>
-                  <div className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
-                    <div
-                      className="h-full bg-[#FF5A5F]"
-                      style={{ width: `${Math.max(5, pct)}%` }}
-                    />
-                  </div>
                 </div>
-                <div className="p-3.5">
-                  <p className="truncate font-display text-sm font-semibold text-[#0E1117] dark:text-white">
-                    {entry.title}
-                  </p>
-                  <p className="mt-0.5 text-xs text-[#525B70] tabular-nums dark:text-[#9AA3B5]">
-                    Episode {entry.episode} · {formatTimecode(entry.currentTime)} /{' '}
-                    {formatTimecode(entry.duration)}
-                  </p>
-                </div>
-              </motion.button>
-            );
-          })}
+              ))}
         </HorizontalCarousel>
-      )}
 
-      {/* 4. Trending Grid + Top Rankings Sidebar (kivaro.to structure with clean glass) */}
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-8">
+        {/* 3. Continue Watching Row */}
+        {history.length > 0 && (
+          <HorizontalCarousel
+            title="Continue Watching"
+            subtitle="Pick up right where you paused"
+            action={
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#D93841] hover:underline dark:text-[#FF7074]"
+              >
+                View all
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            }
+          >
+            {history.slice(0, 8).map((entry) => {
+              const pct =
+                entry.duration > 0
+                  ? Math.min(100, Math.round((entry.currentTime / entry.duration) * 100))
+                  : 0;
+              return (
+                <motion.button
+                  key={entry.animeId}
+                  whileHover={{ y: -3 }}
+                  whileTap={{ scale: 0.97 }}
+                  type="button"
+                  onClick={() =>
+                    onPlayAnime(
+                      {
+                        id: entry.animeId,
+                        title: { english: entry.title, romaji: entry.title, native: null },
+                        description: '',
+                        coverImage: {
+                          extraLarge: entry.coverImage,
+                          large: entry.coverImage,
+                          color: null,
+                        },
+                        bannerImage: entry.bannerImage,
+                        format: 'TV',
+                        status: 'RELEASING',
+                        episodes: entry.totalEpisodes,
+                        duration: 24,
+                        season: null,
+                        seasonYear: null,
+                        averageScore: null,
+                        popularity: 0,
+                        genres: entry.genres,
+                        studios: [],
+                        nextAiringEpisode: null,
+                        trailer: null,
+                      },
+                      entry.episode
+                    )
+                  }
+                  className="glass-panel group w-[260px] shrink-0 snap-start overflow-hidden rounded-2xl text-left sm:w-[290px]"
+                >
+                  <div className="relative aspect-[16/9] w-full overflow-hidden">
+                    <SafeImage
+                      src={entry.bannerImage || entry.coverImage}
+                      alt={entry.title}
+                      fallbackTitle={entry.title}
+                      className="h-full w-full transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                    <span className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-[#FF5A5F] text-white shadow-md">
+                      <Play className="ml-0.5 h-4 w-4" fill="currentColor" />
+                    </span>
+                    <div className="absolute inset-x-0 bottom-0 h-1 bg-white/25">
+                      <div
+                        className="h-full bg-[#FF5A5F]"
+                        style={{ width: `${Math.max(5, pct)}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div className="p-3.5">
+                    <p className="truncate font-display text-sm font-semibold text-[#0E1117] dark:text-white">
+                      {entry.title}
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#525B70] tabular-nums dark:text-[#9AA3B5]">
+                      Episode {entry.episode} · {formatTimecode(entry.currentTime)} /{' '}
+                      {formatTimecode(entry.duration)}
+                    </p>
+                  </div>
+                </motion.button>
+              );
+            })}
+          </HorizontalCarousel>
+        )}
+
+        {/* 4. Trending Grid + Top Rankings Sidebar */}
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-8">
+            <div className="flex items-end justify-between gap-4">
+              <div>
+                <h2 className="font-display text-xl font-bold tracking-tight text-[#0E1117] sm:text-2xl dark:text-[#F4F5F8]">
+                  Trending Now
+                </h2>
+                <p className="mt-0.5 text-sm text-[#525B70] dark:text-[#9AA3B5]">
+                  Currently airing favorites updated live
+                </p>
+              </div>
+            </div>
+
+            {loading || !catalog ? (
+              <CardRowSkeleton count={8} />
+            ) : (
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+                {catalog.popular.slice(0, 8).map((media) => (
+                  <AnimeCard
+                    key={`pop-${media.id}`}
+                    media={media}
+                    onSelect={onSelectAnime}
+                    onQuickPlay={onPlayAnime}
+                    isSaved={watchlist.includes(media.id)}
+                    onToggleSave={onToggleSave}
+                    historyEntry={historyMap.get(media.id)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          <aside className="space-y-4 lg:col-span-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-display text-xl font-bold tracking-tight text-[#0E1117] dark:text-[#F4F5F8]">
+                Top Chart
+              </h2>
+              <div className="flex items-center gap-1 rounded-full bg-black/[0.06] p-1 dark:bg-white/[0.07]">
+                {(['trending', 'topRated'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setRankTab(tab)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                      rankTab === tab
+                        ? 'bg-white text-[#0E1117] shadow-sm dark:bg-[#222633] dark:text-white'
+                        : 'text-[#525B70] dark:text-[#9AA3B5]'
+                    }`}
+                  >
+                    {tab === 'trending' ? 'Now' : 'All Time'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="glass-panel divide-y divide-black/[0.07] overflow-hidden rounded-2xl dark:divide-white/[0.08]">
+              {loading || !catalog
+                ? Array.from({ length: 6 }).map((_, i) => (
+                    <div key={i} className="flex items-center gap-3 p-3.5">
+                      <div className="skeleton-shimmer h-6 w-6 rounded-md" />
+                      <div className="skeleton-shimmer h-14 w-11 rounded-lg" />
+                      <div className="flex-1 space-y-2">
+                        <div className="skeleton-shimmer h-3.5 w-3/4 rounded" />
+                        <div className="skeleton-shimmer h-3 w-1/2 rounded" />
+                      </div>
+                    </div>
+                  ))
+                : rankingList.map((media, idx) => (
+                    <button
+                      key={`rank-${media.id}`}
+                      type="button"
+                      onClick={() => onSelectAnime(media)}
+                      className="group flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-black/[0.03] active:scale-[0.99] dark:hover:bg-white/[0.04]"
+                    >
+                      <span
+                        className={`w-6 shrink-0 text-center font-mono text-sm font-semibold tabular-nums ${
+                          idx < 3
+                            ? 'text-[#D93841] dark:text-[#FF7074]'
+                            : 'text-[#525B70] dark:text-[#9AA3B5]'
+                        }`}
+                      >
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <SafeImage
+                        src={media.coverImage.large}
+                        alt={getDisplayTitle(media)}
+                        className="h-14 w-11 shrink-0 rounded-lg"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-display text-sm font-semibold text-[#0E1117] group-hover:text-[#D93841] dark:text-white dark:group-hover:text-[#FF7074]">
+                          {getDisplayTitle(media)}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-[#525B70] tabular-nums dark:text-[#9AA3B5]">
+                          {[
+                            media.format,
+                            media.episodes ? `${media.episodes} eps` : null,
+                            media.averageScore
+                              ? `${(media.averageScore / 10).toFixed(1)}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+            </div>
+          </aside>
+        </div>
+
+        {/* 5. Upcoming Episodes Strip */}
+        <section className="space-y-4">
           <div className="flex items-end justify-between gap-4">
             <div>
               <h2 className="font-display text-xl font-bold tracking-tight text-[#0E1117] sm:text-2xl dark:text-[#F4F5F8]">
-                Trending Now
+                Upcoming Releases
               </h2>
               <p className="mt-0.5 text-sm text-[#525B70] dark:text-[#9AA3B5]">
-                Currently airing favorites updated live
+                Next scheduled simulcast episodes and premieres
               </p>
             </div>
-          </div>
-
-          {loading || !catalog ? (
-            <CardRowSkeleton count={8} />
-          ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-              {catalog.popular.slice(0, 8).map((media) => (
-                <AnimeCard
-                  key={`pop-${media.id}`}
-                  media={media}
-                  onSelect={onSelectAnime}
-                  onQuickPlay={onPlayAnime}
-                  isSaved={watchlist.includes(media.id)}
-                  onToggleSave={onToggleSave}
-                  historyEntry={historyMap.get(media.id)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Right Leaderboard */}
-        <aside className="space-y-4 lg:col-span-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="font-display text-xl font-bold tracking-tight text-[#0E1117] dark:text-[#F4F5F8]">
-              Top Chart
-            </h2>
-            <div className="flex items-center gap-1 rounded-full bg-black/[0.06] p-1 dark:bg-white/[0.07]">
-              {(['trending', 'topRated'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => setRankTab(tab)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                    rankTab === tab
-                      ? 'bg-white text-[#0E1117] shadow-sm dark:bg-[#222633] dark:text-white'
-                      : 'text-[#525B70] dark:text-[#9AA3B5]'
-                  }`}
-                >
-                  {tab === 'trending' ? 'Now' : 'All Time'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="glass-panel divide-y divide-black/[0.07] overflow-hidden rounded-2xl dark:divide-white/[0.08]">
-            {loading || !catalog
-              ? Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="flex items-center gap-3 p-3.5">
-                    <div className="skeleton-shimmer h-6 w-6 rounded-md" />
-                    <div className="skeleton-shimmer h-14 w-11 rounded-lg" />
-                    <div className="flex-1 space-y-2">
-                      <div className="skeleton-shimmer h-3.5 w-3/4 rounded" />
-                      <div className="skeleton-shimmer h-3 w-1/2 rounded" />
-                    </div>
-                  </div>
-                ))
-              : rankingList.map((media, idx) => (
-                  <button
-                    key={`rank-${media.id}`}
-                    type="button"
-                    onClick={() => onSelectAnime(media)}
-                    className="group flex w-full items-center gap-3.5 p-3 text-left transition-colors hover:bg-black/[0.03] active:scale-[0.99] dark:hover:bg-white/[0.04]"
-                  >
-                    <span
-                      className={`w-6 shrink-0 text-center font-mono text-sm font-semibold tabular-nums ${
-                        idx < 3
-                          ? 'text-[#D93841] dark:text-[#FF7074]'
-                          : 'text-[#525B70] dark:text-[#9AA3B5]'
-                      }`}
-                    >
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <SafeImage
-                      src={media.coverImage.large}
-                      alt={getDisplayTitle(media)}
-                      className="h-14 w-11 shrink-0 rounded-lg"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-display text-sm font-semibold text-[#0E1117] group-hover:text-[#D93841] dark:text-white dark:group-hover:text-[#FF7074]">
-                        {getDisplayTitle(media)}
-                      </p>
-                      <p className="mt-0.5 truncate text-xs text-[#525B70] tabular-nums dark:text-[#9AA3B5]">
-                        {[
-                          media.format,
-                          media.episodes ? `${media.episodes} eps` : null,
-                          media.averageScore
-                            ? `${(media.averageScore / 10).toFixed(1)}`
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
-                    </div>
-                  </button>
-                ))}
-          </div>
-        </aside>
-      </div>
-
-      {/* 5. Upcoming Episodes Strip */}
-      <section className="space-y-4">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <h2 className="font-display text-xl font-bold tracking-tight text-[#0E1117] sm:text-2xl dark:text-[#F4F5F8]">
-              Upcoming Releases
-            </h2>
-            <p className="mt-0.5 text-sm text-[#525B70] dark:text-[#9AA3B5]">
-              Next scheduled simulcast episodes and premieres
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenSchedule}
-            className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#D93841] hover:underline dark:text-[#FF7074]"
-          >
-            Full schedule
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {(catalog?.upcoming || []).slice(0, 4).map((media) => (
-            <motion.button
-              key={`up-${media.id}`}
-              whileTap={{ scale: 0.97 }}
+            <button
               type="button"
-              onClick={() => onSelectAnime(media)}
-              className="glass-panel flex items-center gap-3.5 rounded-2xl p-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.06]"
+              onClick={onOpenSchedule}
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#D93841] hover:underline dark:text-[#FF7074]"
             >
-              <SafeImage
-                src={media.coverImage.large}
-                alt={getDisplayTitle(media)}
-                className="h-16 w-12 shrink-0 rounded-xl"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-display text-sm font-semibold text-[#0E1117] dark:text-white">
-                  {getDisplayTitle(media)}
-                </p>
-                <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#525B70] tabular-nums dark:text-[#9AA3B5]">
-                  <Clock className="h-3 w-3 shrink-0" />
-                  {media.nextAiringEpisode
-                    ? `Ep ${media.nextAiringEpisode.episode} · ${formatCountdown(
-                        media.nextAiringEpisode.airingAt
-                      )}`
-                    : `${media.season || 'TBA'} ${media.seasonYear || ''}`}
-                </p>
-              </div>
-            </motion.button>
-          ))}
-        </div>
-      </section>
-
-      {/* 6. Featured Anime Movies */}
-      <HorizontalCarousel
-        title="Anime Films"
-        subtitle="Feature-length theatrical stories"
-      >
-        {(catalog?.movies || []).map((media) => (
-          <div key={`mov-${media.id}`} className="snap-start">
-            <AnimeCard
-              media={media}
-              compact
-              onSelect={onSelectAnime}
-              onQuickPlay={onPlayAnime}
-              isSaved={watchlist.includes(media.id)}
-              onToggleSave={onToggleSave}
-              historyEntry={historyMap.get(media.id)}
-            />
+              Full schedule
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
           </div>
-        ))}
-      </HorizontalCarousel>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(catalog?.upcoming || []).slice(0, 4).map((media) => (
+              <motion.button
+                key={`up-${media.id}`}
+                whileTap={{ scale: 0.97 }}
+                type="button"
+                onClick={() => onSelectAnime(media)}
+                className="glass-panel flex items-center gap-3.5 rounded-2xl p-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.06]"
+              >
+                <SafeImage
+                  src={media.coverImage.large}
+                  alt={getDisplayTitle(media)}
+                  className="h-16 w-12 shrink-0 rounded-xl"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-display text-sm font-semibold text-[#0E1117] dark:text-white">
+                    {getDisplayTitle(media)}
+                  </p>
+                  <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#525B70] tabular-nums dark:text-[#9AA3B5]">
+                    <Clock className="h-3 w-3 shrink-0" />
+                    {media.nextAiringEpisode
+                      ? `Ep ${media.nextAiringEpisode.episode} · ${formatCountdown(
+                          media.nextAiringEpisode.airingAt
+                        )}`
+                      : `${media.season || 'TBA'} ${media.seasonYear || ''}`}
+                  </p>
+                </div>
+              </motion.button>
+            ))}
+          </div>
+        </section>
+
+        {/* 6. Featured Anime Movies */}
+        <HorizontalCarousel
+          title="Anime Films"
+          subtitle="Feature-length theatrical stories"
+        >
+          {(catalog?.movies || []).map((media) => (
+            <div key={`mov-${media.id}`} className="snap-start">
+              <AnimeCard
+                media={media}
+                compact
+                onSelect={onSelectAnime}
+                onQuickPlay={onPlayAnime}
+                isSaved={watchlist.includes(media.id)}
+                onToggleSave={onToggleSave}
+                historyEntry={historyMap.get(media.id)}
+              />
+            </div>
+          ))}
+        </HorizontalCarousel>
+      </div>
     </div>
   );
 }

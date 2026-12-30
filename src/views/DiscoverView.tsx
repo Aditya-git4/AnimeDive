@@ -87,7 +87,7 @@ export function DiscoverView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search titles, franchises, or genres..."
-              className="min-h-[44px] w-full rounded-2xl border border-black/10 bg-white/75 pl-10 pr-10 text-sm text-[#0E1117] placeholder:text-[#525B70]/70 focus:border-[#FF5A5F] focus:outline-none dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:placeholder:text-[#9AA3B5]/70"
+              className="min-h-[44px] w-full rounded-2xl border border-black/10 bg-white/75 pl-10 pr-10 text-sm text-[#0E1117] placeholder:text-[#525B70]/70 transition-colors focus:border-black/25 focus:outline-none dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:placeholder:text-[#9AA3B5]/70 dark:focus:border-white/25"
             />
             {query && (
               <button
@@ -105,7 +105,7 @@ export function DiscoverView({
             value={sort}
             onChange={(e) => setSort(e.target.value)}
             aria-label="Sort results"
-            className="min-h-[44px] rounded-2xl border border-black/10 bg-white/75 px-4 text-xs font-semibold text-[#0E1117] focus:border-[#FF5A5F] focus:outline-none dark:border-white/10 dark:bg-[#181B25] dark:text-white"
+            className="min-h-[44px] rounded-2xl border border-black/10 bg-white/75 px-4 text-xs font-semibold text-[#0E1117] transition-colors focus:border-black/25 focus:outline-none dark:border-white/10 dark:bg-[#181B25] dark:text-white dark:focus:border-white/25"
           >
             <option value="POPULARITY_DESC">Most Popular</option>
             <option value="TRENDING_DESC">Trending</option>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Bookmark, Link2 } from 'lucide-react';
+import { ArrowLeft, Bookmark } from 'lucide-react';
 import {
   DEMO_PREVIEW_STREAMS,
   type AnimeMedia,
@@ -10,7 +10,6 @@ import {
 import { getDisplayTitle, stripHtml } from '../types/anime';
 import { formatCountdown } from '../services/storage';
 import { CustomPlayer } from '../components/CustomPlayer';
-import { StreamSourceModal } from '../components/StreamSourceModal';
 import { AnimeCard } from '../components/AnimeCard';
 import { SafeImage } from '../components/SafeImage';
 import { PlayerSkeleton } from '../components/Skeletons';
@@ -24,8 +23,6 @@ interface WatchViewProps {
   isSaved: boolean;
   onBack: () => void;
   onEpisodeChange: (episode: number) => void;
-  onSaveStreamSource: (source: CustomStreamSource) => void;
-  onClearStreamSource: () => void;
   onProgress: (currentTime: number, duration: number, audio: StreamAudio) => void;
   onToggleSave: (media: AnimeMedia) => void;
   onSelectAnime: (media: AnimeMedia) => void;
@@ -41,17 +38,16 @@ export function WatchView({
   isSaved,
   onBack,
   onEpisodeChange,
-  onSaveStreamSource,
-  onClearStreamSource,
   onProgress,
   onToggleSave,
   onSelectAnime,
   onPlayAnime,
 }: WatchViewProps) {
-  const [audio, setAudio] = useState<StreamAudio>(customSource?.audio || historyEntry?.audio || 'sub');
+  const [audio, setAudio] = useState<StreamAudio>(
+    customSource?.audio || historyEntry?.audio || 'sub'
+  );
   const [theaterMode, setTheaterMode] = useState(false);
   const [autoNext, setAutoNext] = useState(true);
-  const [streamModalOpen, setStreamModalOpen] = useState(false);
 
   if (loading || !media) {
     return (
@@ -76,7 +72,7 @@ export function WatchView({
   const effectiveSource: CustomStreamSource = customSource || {
     url: DEMO_PREVIEW_STREAMS[0].url,
     type: DEMO_PREVIEW_STREAMS[0].type,
-    label: 'Preview Stream (Attach your link anytime)',
+    label: 'HD Stream',
     audio,
     updatedAt: 0,
   };
@@ -97,29 +93,18 @@ export function WatchView({
           Back
         </button>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setStreamModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#FF5A5F] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-transform active:scale-95"
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            {customSource ? 'Edit Stream Link' : 'Add Stream Link'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onToggleSave(media)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors active:scale-95 ${
-              isSaved
-                ? 'bg-[#0E1117] text-white dark:bg-white dark:text-[#0E1117]'
-                : 'bg-black/[0.05] text-[#0E1117] dark:bg-white/[0.08] dark:text-white'
-            }`}
-          >
-            <Bookmark className="h-3.5 w-3.5" fill={isSaved ? 'currentColor' : 'none'} />
-            {isSaved ? 'Saved' : 'Save'}
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onToggleSave(media)}
+          className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors active:scale-95 ${
+            isSaved
+              ? 'bg-[#0E1117] text-white dark:bg-white dark:text-[#0E1117]'
+              : 'bg-black/[0.05] text-[#0E1117] dark:bg-white/[0.08] dark:text-white'
+          }`}
+        >
+          <Bookmark className="h-3.5 w-3.5" fill={isSaved ? 'currentColor' : 'none'} />
+          {isSaved ? 'Saved' : 'Save'}
+        </button>
       </div>
 
       {/* Main layout: Player + Episode Tray */}
@@ -139,31 +124,8 @@ export function WatchView({
             onToggleTheater={() => setTheaterMode((p) => !p)}
             onToggleAutoNext={() => setAutoNext((p) => !p)}
             onNextEpisode={() => onEpisodeChange(Math.min(totalEpisodes, episode + 1))}
-            onOpenStreamModal={() => setStreamModalOpen(true)}
             onProgress={(ct, dur) => onProgress(ct, dur, audio)}
           />
-
-          {/* Clean source info strip */}
-          <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-xs">
-            <p className="text-[#525B70] dark:text-[#9AA3B5]">
-              Source:{' '}
-              <span className="font-semibold text-[#0E1117] dark:text-white">
-                {effectiveSource.label}
-              </span>
-              {!customSource && (
-                <span>
-                  {' · '}Showing sample HLS stream until you attach your own URL.
-                </span>
-              )}
-            </p>
-            <button
-              type="button"
-              onClick={() => setStreamModalOpen(true)}
-              className="font-semibold text-[#D93841] hover:underline dark:text-[#FF7074]"
-            >
-              Paste custom URL
-            </button>
-          </div>
 
           {/* Anime Info Panel */}
           <div className="glass-panel flex flex-col gap-5 rounded-3xl p-5 sm:flex-row">
@@ -217,12 +179,17 @@ export function WatchView({
               </span>
             </div>
 
-            <div className="no-scrollbar grid max-h-[460px] grid-cols-5 gap-2 overflow-y-auto pr-1 sm:grid-cols-6 lg:grid-cols-4">
+            <div
+              className={`no-scrollbar grid max-h-[460px] gap-2 overflow-y-auto pr-1 ${
+                theaterMode
+                  ? 'grid-cols-5 sm:grid-cols-8 md:grid-cols-10 lg:grid-cols-12'
+                  : 'grid-cols-5 sm:grid-cols-8 md:grid-cols-10 lg:grid-cols-4 xl:grid-cols-5'
+              }`}
+            >
               {Array.from({ length: Math.min(100, totalEpisodes) }).map((_, idx) => {
                 const epNum = idx + 1;
                 const isActive = epNum === episode;
-                const isWatched =
-                  historyEntry && epNum < historyEntry.episode;
+                const isWatched = historyEntry && epNum < historyEntry.episode;
                 return (
                   <button
                     key={epNum}
@@ -263,16 +230,6 @@ export function WatchView({
           </div>
         </section>
       )}
-
-      <StreamSourceModal
-        open={streamModalOpen}
-        onClose={() => setStreamModalOpen(false)}
-        title={title}
-        episode={episode}
-        currentSource={customSource}
-        onSaveSource={onSaveStreamSource}
-        onClearSource={onClearStreamSource}
-      />
     </div>
   );
 }

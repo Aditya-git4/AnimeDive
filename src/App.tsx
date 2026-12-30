@@ -5,7 +5,6 @@ import {
   type AiringScheduleItem,
   type AnimeMedia,
   type AppView,
-  type CustomStreamSource,
   type HomeCatalogResponse,
   type StreamAudio,
   type ThemeMode,
@@ -31,7 +30,6 @@ import {
   saveActiveProfile,
   saveTheme,
   saveUserData,
-  setCustomStreamSource,
   switchToGuest,
   toggleWatchlistItem,
   updateProfileInterests,
@@ -41,7 +39,6 @@ import {
   deleteCloudWatchHistory,
   ensureCloudUserProfile,
   loadCloudUserData,
-  saveCloudCustomStream,
   saveCloudWatchHistory,
   setCloudWatchlistItem,
   updateCloudUserPrefs,
@@ -51,6 +48,7 @@ import { HeaderNav } from './components/HeaderNav';
 import { BrandIcon } from './components/BrandIcon';
 import { AccountSheet } from './components/AccountSheet';
 import { AnimeDetailSheet } from './components/AnimeDetailSheet';
+import { SearchOverlay } from './components/SearchOverlay';
 import { HomeView } from './views/HomeView';
 import { DiscoverView } from './views/DiscoverView';
 import { ScheduleView } from './views/ScheduleView';
@@ -84,6 +82,7 @@ export default function App() {
 
   // Overlays & watch state
   const [accountOpen, setAccountOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [selectedAnime, setSelectedAnime] = useState<AnimeMedia | null>(null);
   const [watchMedia, setWatchMedia] = useState<AnimeMedia | null>(null);
   const [watchEpisode, setWatchEpisode] = useState(1);
@@ -101,6 +100,23 @@ export default function App() {
   useEffect(() => {
     saveTheme(theme);
   }, [theme]);
+
+  // Global Cmd/Ctrl+K or '/' shortcut to open Search
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField = target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      } else if (!inField && e.key === '/') {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Subscribe to Firebase Auth state changes
   useEffect(() => {
@@ -225,6 +241,7 @@ export default function App() {
   const handlePlayAnime = useCallback(
     async (media: AnimeMedia, episode = 1) => {
       setSelectedAnime(null);
+      setSearchOpen(false);
       setPrevView(activeView === 'watch' ? prevView : activeView);
       setActiveView('watch');
       setWatchEpisode(episode);
@@ -296,31 +313,6 @@ export default function App() {
     },
     [watchMedia, watchEpisode, authReady, firebaseUser]
   );
-
-  const handleSaveStreamSource = useCallback(
-    (source: CustomStreamSource) => {
-      if (!watchMedia) return;
-      setUserData((prev) => setCustomStreamSource(prev, watchMedia.id, watchEpisode, source));
-      showToast(`Stream saved for Episode ${watchEpisode}`);
-      if (authReady && firebaseUser) {
-        void saveCloudCustomStream(firebaseUser.uid, watchMedia.id, watchEpisode, source).catch(
-          () => {}
-        );
-      }
-    },
-    [watchMedia, watchEpisode, showToast, authReady, firebaseUser]
-  );
-
-  const handleClearStreamSource = useCallback(() => {
-    if (!watchMedia) return;
-    setUserData((prev) => setCustomStreamSource(prev, watchMedia.id, watchEpisode, null));
-    showToast('Stream reset to preview');
-    if (authReady && firebaseUser) {
-      void saveCloudCustomStream(firebaseUser.uid, watchMedia.id, watchEpisode, null).catch(
-        () => {}
-      );
-    }
-  }, [watchMedia, watchEpisode, showToast, authReady, firebaseUser]);
 
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
@@ -433,17 +425,26 @@ export default function App() {
     ? userData.customStreams[`${watchMedia.id}:${watchEpisode}`] || null
     : null;
 
+  const isHome = activeView === 'home';
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="ambient-canvas flex min-h-dvh flex-col bg-[#F5F6FA] text-[#0E1117] transition-colors duration-300 dark:bg-[#0A0B0F] dark:text-[#F4F5F8]">
+      <div className="ambient-canvas flex min-h-dvh flex-col overflow-x-clip bg-[#F5F6FA] text-[#0E1117] transition-colors duration-300 dark:bg-[#0A0B0F] dark:text-[#F4F5F8]">
         <HeaderNav
           activeView={activeView}
           onNavigate={navigate}
           user={user}
           onOpenAccount={() => setAccountOpen(true)}
+          onOpenSearch={() => setSearchOpen(true)}
         />
 
-        <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 pb-20 pt-5 sm:px-6 sm:pt-7 md:pb-8 lg:px-8">
+        <main
+          className={
+            isHome
+              ? 'w-full flex-1 pb-20 md:pb-8'
+              : 'mx-auto w-full max-w-[1380px] flex-1 px-4 pb-20 pt-5 sm:px-6 sm:pt-7 md:pb-8 lg:px-8'
+          }
+        >
           <AnimatePresence mode="wait">
             <motion.div
               key={activeView === 'watch' ? `watch-${watchMedia?.id || 0}` : activeView}
@@ -512,8 +513,6 @@ export default function App() {
                   isSaved={watchMedia ? userData.watchlist.includes(watchMedia.id) : false}
                   onBack={() => navigate(prevView)}
                   onEpisodeChange={setWatchEpisode}
-                  onSaveStreamSource={handleSaveStreamSource}
-                  onClearStreamSource={handleClearStreamSource}
                   onProgress={handleProgress}
                   onToggleSave={handleToggleSave}
                   onSelectAnime={setSelectedAnime}
@@ -525,7 +524,7 @@ export default function App() {
         </main>
 
         <footer className="hidden border-t border-black/[0.07] py-6 md:block dark:border-white/[0.07]">
-          <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 px-6 text-xs text-[#525B70] lg:px-8 dark:text-[#9AA3B5]">
+          <div className="mx-auto flex max-w-[1380px] items-center justify-between gap-4 px-6 text-xs text-[#525B70] lg:px-8 dark:text-[#9AA3B5]">
             <div className="flex items-center gap-2.5">
               <BrandIcon size={22} />
               <span className="font-display font-semibold text-[#0E1117] dark:text-white">
@@ -566,6 +565,14 @@ export default function App() {
             </div>
           </div>
         </footer>
+
+        <SearchOverlay
+          open={searchOpen}
+          onClose={() => setSearchOpen(false)}
+          onSelectAnime={setSelectedAnime}
+          onPlayAnime={handlePlayAnime}
+          onOpenDiscover={() => navigate('discover')}
+        />
 
         <AccountSheet
           open={accountOpen}

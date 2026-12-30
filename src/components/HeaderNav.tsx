@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { CalendarDays, Compass, History, Home, User } from 'lucide-react';
+import { CalendarDays, Compass, History, Home, Search, User } from 'lucide-react';
 import type { AppView, UserProfile } from '../types/anime';
 import { BrandIcon } from './BrandIcon';
 
@@ -8,6 +8,7 @@ interface HeaderNavProps {
   onNavigate: (view: AppView) => void;
   user: UserProfile;
   onOpenAccount: () => void;
+  onOpenSearch: () => void;
 }
 
 const NAV_ITEMS: { id: AppView; label: string }[] = [
@@ -24,20 +25,26 @@ const MOBILE_TABS: { id: AppView; label: string; icon: typeof Home }[] = [
   { id: 'history', label: 'History', icon: History },
 ];
 
-export function HeaderNav({ activeView, onNavigate, user, onOpenAccount }: HeaderNavProps) {
+export function HeaderNav({
+  activeView,
+  onNavigate,
+  user,
+  onOpenAccount,
+  onOpenSearch,
+}: HeaderNavProps) {
   return (
     <>
       <header className="glass-bar sticky top-0 z-40 h-14 border-b pt-safe">
-        <div className="mx-auto flex h-full max-w-[1320px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
-          {/* Zone 1: Brand mark (single-line wordmark) */}
+        <div className="mx-auto flex h-full max-w-[1380px] items-center justify-between gap-2.5 px-3.5 sm:gap-6 sm:px-6 lg:gap-8 lg:px-8">
+          {/* Zone 1: Brand mark */}
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="flex shrink-0 items-center gap-2.5 whitespace-nowrap transition-transform active:scale-[0.97]"
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap transition-transform active:scale-[0.97] sm:gap-2.5"
             aria-label="Anime Type Home"
           >
-            <BrandIcon size={32} />
-            <span className="font-display text-[17px] font-bold tracking-tight text-[#0E1117] dark:text-[#F4F5F8]">
+            <BrandIcon size={30} />
+            <span className="font-display text-[16px] font-bold tracking-tight text-[#0E1117] sm:text-[17px] dark:text-[#F4F5F8]">
               Anime Type
             </span>
           </button>
@@ -45,7 +52,7 @@ export function HeaderNav({ activeView, onNavigate, user, onOpenAccount }: Heade
           {/* Zone 2: Clean single-line text nav links */}
           <nav
             aria-label="Primary navigation"
-            className="hidden items-center gap-7 md:flex"
+            className="hidden items-center md:flex md:gap-5 lg:gap-7"
           >
             {NAV_ITEMS.map((item) => {
               const isActive =
@@ -74,16 +81,27 @@ export function HeaderNav({ activeView, onNavigate, user, onOpenAccount }: Heade
             })}
           </nav>
 
-          {/* Zone 3: Single primary account action */}
-          <div className="flex shrink-0 items-center">
+          {/* Zone 3: Search button + primary account action */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <motion.button
+              whileTap={{ scale: 0.92 }}
+              type="button"
+              onClick={onOpenSearch}
+              aria-label="Search anime"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-black/[0.06] text-xs font-medium text-[#0E1117] transition-colors hover:bg-black/[0.11] sm:w-auto sm:px-3.5 dark:bg-white/[0.09] dark:text-white dark:hover:bg-white/[0.16]"
+            >
+              <Search className="h-4 w-4 shrink-0" strokeWidth={2.1} />
+              <span className="hidden sm:inline">Search</span>
+            </motion.button>
+
             <motion.button
               whileTap={{ scale: 0.95 }}
               type="button"
               onClick={onOpenAccount}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[#0E1117] px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1F2533] dark:bg-white dark:text-[#0E1117] dark:hover:bg-slate-200"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#0E1117] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1F2533] sm:gap-2 sm:px-4 dark:bg-white dark:text-[#0E1117] dark:hover:bg-slate-200"
             >
-              <User className="h-3.5 w-3.5" strokeWidth={2.2} />
-              <span className="max-w-[110px] truncate">
+              <User className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+              <span className="max-w-[74px] truncate sm:max-w-[110px]">
                 {user.isGuest ? 'Sign In' : user.name}
               </span>
             </motion.button>
@@ -91,7 +109,7 @@ export function HeaderNav({ activeView, onNavigate, user, onOpenAccount }: Heade
         </div>
       </header>
 
-      {/* Mobile iOS Frosted Tab Bar (kept compact <= 60px so header+tabbar stay under 15% cap) */}
+      {/* Mobile iOS Frosted Tab Bar */}
       <nav
         aria-label="Mobile navigation"
         className="glass-bar fixed inset-x-0 bottom-0 z-40 border-t pb-safe md:hidden"
