@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   type AiringScheduleItem,
@@ -152,6 +159,14 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Surface any error returned from a redirect-based Google sign-in
+  useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      const msg = err instanceof Error ? err.message : 'Unable to complete Google sign-in.';
+      setAuthError(msg);
+    });
   }, []);
 
   // Subscribe to Firebase Auth state changes
@@ -461,7 +476,20 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
       showToast('Signed in with Google');
     } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
       const msg = err instanceof Error ? err.message : 'Unable to sign in with Google.';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          setAuthError(
+            redirectErr instanceof Error ? redirectErr.message : 'Unable to redirect to Google sign-in.'
+          );
+          return;
+        }
+      }
       if (!msg.includes('popup-closed-by-user')) {
         setAuthError(msg);
       }
