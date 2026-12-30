@@ -1,5 +1,6 @@
 import type {
   CustomStreamSource,
+  StreamServerId,
   ThemeMode,
   UserProfile,
   WatchHistoryEntry,
@@ -10,7 +11,15 @@ const KEYS = {
   ACTIVE_USER: 'animetype_active_user',
   ACCOUNTS: 'animetype_accounts_v1',
   DATA_PREFIX: 'animetype_userdata_v1_',
+  STREAM_SERVER: 'animetype_stream_server',
 };
+
+const STREAM_SERVER_IDS: readonly StreamServerId[] = [
+  'auto',
+  'megaplay',
+  'megaplay-backup',
+  'animehub',
+];
 
 export interface UserDataBundle {
   history: WatchHistoryEntry[];
@@ -60,6 +69,26 @@ export function saveTheme(mode: ThemeMode): void {
     localStorage.setItem(KEYS.THEME, mode);
     document.documentElement.classList.toggle('dark', mode === 'dark');
     document.documentElement.style.colorScheme = mode;
+  } catch {
+    // ignore
+  }
+}
+
+export function loadStreamServer(): StreamServerId {
+  try {
+    const saved = localStorage.getItem(KEYS.STREAM_SERVER);
+    if (saved && (STREAM_SERVER_IDS as readonly string[]).includes(saved)) {
+      return saved as StreamServerId;
+    }
+  } catch {
+    // ignore
+  }
+  return 'auto';
+}
+
+export function saveStreamServer(server: StreamServerId): void {
+  try {
+    localStorage.setItem(KEYS.STREAM_SERVER, server);
   } catch {
     // ignore
   }

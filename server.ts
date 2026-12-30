@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   StreamError,
   fetchSubtitle,
+  isStreamServerId,
   proxyHlsAsset,
   resolveEpisodeStream,
   resolveSeries,
@@ -408,6 +409,7 @@ export function createApiApp() {
       query StreamMeta($id: Int) {
         Media(id: $id, type: ANIME, isAdult: false) {
           id
+          idMal
           title { romaji english native }
           synonyms
           format
@@ -434,6 +436,7 @@ export function createApiApp() {
     const title = (raw.title || {}) as AnilistMatchMeta['title'];
     const meta: AnilistMatchMeta = {
       id: Number(raw.id || animeId),
+      idMal: typeof raw.idMal === 'number' && raw.idMal > 0 ? raw.idMal : null,
       title: {
         romaji: typeof title.romaji === 'string' ? title.romaji : null,
         english: typeof title.english === 'string' ? title.english : null,
@@ -490,6 +493,8 @@ export function createApiApp() {
     const episode = Number(req.query.episode);
     const audioRaw = typeof req.query.audio === 'string' ? req.query.audio.toLowerCase() : 'sub';
     const audio: StreamAudio = audioRaw === 'dub' ? 'dub' : 'sub';
+    const serverRaw = req.query.server;
+    const server = serverRaw === undefined || serverRaw === '' ? 'auto' : serverRaw;
     if (!Number.isInteger(animeId) || animeId <= 0) {
       res.status(400).json({ error: 'Invalid animeId', code: 'invalid_request' });
       return;
@@ -498,10 +503,14 @@ export function createApiApp() {
       res.status(400).json({ error: 'Invalid episode', code: 'invalid_request' });
       return;
     }
+    if (!isStreamServerId(server)) {
+      res.status(400).json({ error: 'Invalid stream server', code: 'invalid_request' });
+      return;
+    }
     try {
       const meta = await getStreamMeta(animeId);
-      const resolved = await resolveEpisodeStream(meta, episode, audio);
-      res.json({ ...resolved, requestedAudio: audio });
+      const resolved = await resolveEpisodeStream(meta, episode, audio, server);
+      res.json({ ...resolved, requestedAudio: audio, requestedServer: server });
     } catch (err) {
       sendStreamError(res, err);
     }

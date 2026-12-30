@@ -28,6 +28,26 @@ const JSON_HEADERS = {
 
 export type StreamAudio = 'sub' | 'dub';
 
+export type StreamServerId = 'auto' | 'megaplay' | 'megaplay-backup' | 'animehub';
+export type ActiveStreamServerId = Exclude<StreamServerId, 'auto'>;
+
+export const STREAM_SERVER_IDS: readonly StreamServerId[] = [
+  'auto',
+  'megaplay',
+  'megaplay-backup',
+  'animehub',
+];
+
+export function isStreamServerId(value: unknown): value is StreamServerId {
+  return typeof value === 'string' && (STREAM_SERVER_IDS as readonly string[]).includes(value);
+}
+
+const STREAM_SERVER_LABELS: Record<ActiveStreamServerId, string> = {
+  megaplay: 'MegaPlay CDN 1',
+  'megaplay-backup': 'MegaPlay CDN 2',
+  animehub: 'AnimeHub',
+};
+
 export type StreamErrorCode =
   | 'invalid_request'
   | 'not_found'
@@ -52,6 +72,7 @@ export class StreamError extends Error {
 
 export interface AnilistMatchMeta {
   id: number;
+  idMal?: number | null;
   title: { romaji?: string | null; english?: string | null; native?: string | null };
   synonyms?: string[] | null;
   format?: string | null;
@@ -94,6 +115,11 @@ export interface ResolvedEpisodeStream {
   seriesTitle: string;
   episode: number;
   audio: StreamAudio;
+  server: {
+    requested: StreamServerId;
+    used: ActiveStreamServerId;
+    label: string;
+  };
   source: {
     url: string;
     type: 'hls' | 'embed';
@@ -106,6 +132,9 @@ export interface ResolvedEpisodeStream {
   outro: { start: number; end: number } | null;
   image: string | null;
 }
+
+/** Resolver output before the server-selection metadata is attached. */
+type ResolvedEpisodeCore = Omit<ResolvedEpisodeStream, 'server'>;
 
 interface CacheEntry<T> {
   expiresAt: number;
@@ -830,27 +859,36 @@ function registerSubtitleUrls(tracks: StreamTrack[]): void {
   }
 }
 
-async function resolveMegaPlayStream(iframeUrl: string, audio: StreamAudio): Promise<{
+async function resolveMegaPlayStream(
+  iframeUrl: string,
+  audio: StreamAudio,
+  opts: { cdnParam?: 'tcdn' | 'bcdn'; knownDataId?: string } = {}
+): Promise<{
   file: string;
   tracks: StreamTrack[];
   intro: { start: number; end: number } | null;
   outro: { start: number; end: number } | null;
   image: string | null;
 }> {
-  const megaPage = await httpGet(iframeUrl, { referer: `${BASE}/` });
-  if (!megaPage.ok) {
-    throw new StreamError('stream_unavailable', `Player page failed (${megaPage.status})`, 502);
-  }
-  const parsed = extractMegaPlayerData(megaPage.text);
-  if (parsed.error || !parsed.dataId) {
-    if (audio === 'dub') {
-      throw new StreamError('dub_unavailable', 'Dub audio is not available for this episode', 404);
+  let dataId = opts.knownDataId || '';
+  if (!dataId) {
+    const megaPage = await httpGet(iframeUrl, { referer: `${MEGAPLAY_BASE}/` });
+    if (!megaPage.ok) {
+      throw new StreamError('stream_unavailable', `Player page failed (${megaPage.status})`, 502);
     }
-    throw new StreamError('stream_unavailable', 'This episode has no playable stream yet', 404);
+    const parsed = extractMegaPlayerData(megaPage.text);
+    if (parsed.error || !parsed.dataId) {
+      if (audio === 'dub') {
+        throw new StreamError('dub_unavailable', 'Dub audio is not available for this episode', 404);
+      }
+      throw new StreamError('stream_unavailable', 'This episode has no playable stream yet', 404);
+    }
+    dataId = parsed.dataId;
   }
-  const dataId = parsed.dataId;
 
-  const apiUrl = `${MEGAPLAY_BASE}/stream/getSources?id=${encodeURIComponent(dataId)}&platform=OTHER&st=other`;
+  // `s=tcdn` is MegaPlay's primary CDN and `s=bcdn` its backup CDN.
+  const cdnQuery = opts.cdnParam ? `&s=${encodeURIComponent(opts.cdnParam)}` : '';
+  const apiUrl = `${MEGAPLAY_BASE}/stream/getSources?id=${encodeURIComponent(dataId)}&platform=OTHER&st=other${cdnQuery}`;
   const apiRes = await httpGet(apiUrl, {
     referer: iframeUrl,
     headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json, text/plain, */*' },
@@ -938,14 +976,156 @@ async function probeStreamUrl(url: string, referer: string): Promise<boolean> {
   }
 }
 
-async function resolveEpisodeInternal(
+// The CDN works without a token today, but the official player signs requests too.
+// Probe first; only attach a short-lived signed token when the plain URL is rejected.
+async function preparePlayableStreamUrl(file: string, audio: StreamAudio): Promise<string> {
+  const fileWithAudio = withAudioType(file, audio);
+  let finalUrl = fileWithAudio;
+  const plainOk = await probeStreamUrl(fileWithAudio, `${MEGAPLAY_BASE}/`);
+  if (!plainOk) {
+    const tokenUrl = withCdnToken(fileWithAudio);
+    const tokenOk = await probeStreamUrl(tokenUrl, `${MEGAPLAY_BASE}/`);
+    if (tokenOk) {
+      finalUrl = tokenUrl;
+    }
+  }
+  return finalUrl;
+}
+
+function metaDisplayTitle(meta: AnilistMatchMeta): string {
+  return meta.title.english || meta.title.romaji || meta.title.native || `Anime ${meta.id}`;
+}
+
+// ---------------------------------------------------------------------------
+// Direct MegaPlay resolution (no gogoanime mapping required)
+//   /stream/ani/{anilistId}/{episode}/{audio}
+//   /stream/mal/{malId}/{episode}/{audio}   (fallback when the AniList id misses)
+// ---------------------------------------------------------------------------
+
+type MegaPlayEmbedKind = 'ani' | 'mal';
+type MegaPlayCdn = 'tcdn' | 'bcdn';
+
+function megaPlayPageUrl(
+  kind: MegaPlayEmbedKind,
+  id: number,
+  episode: number,
+  audio: StreamAudio
+): string {
+  return `${MEGAPLAY_BASE}/stream/${kind}/${id}/${episode}/${audio}`;
+}
+
+async function resolveMegaPlayDirectEmbed(
   meta: AnilistMatchMeta,
   episode: number,
   audio: StreamAudio
-): Promise<ResolvedEpisodeStream> {
-  if (!Number.isFinite(episode) || episode <= 0) {
-    throw new StreamError('invalid_request', 'Episode must be a positive number', 400);
+): Promise<{ via: MegaPlayEmbedKind; pageUrl: string; dataId: string }> {
+  const candidates: { via: MegaPlayEmbedKind; id: number }[] = [{ via: 'ani', id: meta.id }];
+  const malId = meta.idMal;
+  // AniList and MAL ids are separate namespaces even when the numbers match
+  // (e.g. Hunter x Hunter 2011: both are 11061), so always try the MAL route too.
+  if (typeof malId === 'number' && Number.isInteger(malId) && malId > 0) {
+    candidates.push({ via: 'mal', id: malId });
   }
+
+  let firstError: StreamError | null = null;
+  for (const candidate of candidates) {
+    const pageUrl = megaPlayPageUrl(candidate.via, candidate.id, episode, audio);
+    try {
+      const page = await httpGet(pageUrl, { referer: `${MEGAPLAY_BASE}/` });
+      if (!page.ok) {
+        throw new StreamError('stream_unavailable', `Player page failed (${page.status})`, 502);
+      }
+      const parsed = extractMegaPlayerData(page.text);
+      if (parsed.error || !parsed.dataId) {
+        if (audio === 'dub') {
+          throw new StreamError('dub_unavailable', 'Dub audio is not available for this episode', 404);
+        }
+        throw new StreamError('stream_unavailable', 'This episode has no playable stream yet', 404);
+      }
+      return { via: candidate.via, pageUrl, dataId: parsed.dataId };
+    } catch (err) {
+      if (!(err instanceof StreamError)) throw err;
+      if (!firstError) firstError = err;
+    }
+  }
+  throw firstError ?? new StreamError('stream_unavailable', 'This episode has no playable stream yet', 404);
+}
+
+async function resolveMegaPlayDirectCore(
+  meta: AnilistMatchMeta,
+  embed: { via: MegaPlayEmbedKind; pageUrl: string; dataId: string },
+  episode: number,
+  audio: StreamAudio,
+  cdnParam: MegaPlayCdn,
+  serverUsed: ActiveStreamServerId
+): Promise<ResolvedEpisodeCore> {
+  // Reuse the page's data-id and only ask getSources for the chosen CDN.
+  const stream = await resolveMegaPlayStream(embed.pageUrl, audio, {
+    cdnParam,
+    knownDataId: embed.dataId,
+  });
+  const finalUrl = await preparePlayableStreamUrl(stream.file, audio);
+  registerSubtitleUrls(stream.tracks);
+  registerStreamUrl(finalUrl);
+
+  return {
+    animeId: meta.id,
+    gogoId: `megaplay:${embed.via}:${embed.via === 'ani' ? meta.id : meta.idMal}`,
+    seriesTitle: metaDisplayTitle(meta),
+    episode,
+    audio,
+    source: {
+      url: proxiedHlsUrl(finalUrl),
+      type: 'hls',
+      label: `${STREAM_SERVER_LABELS[serverUsed]} · ${audio.toUpperCase()}`,
+      audio,
+      updatedAt: Date.now(),
+    },
+    subtitles: stream.tracks.map((t) => ({
+      ...t,
+      proxiedUrl: proxiedSubtitleUrlServer(t.file),
+    })),
+    intro: stream.intro,
+    outro: stream.outro,
+    image: stream.image,
+  };
+}
+
+function attachServerInfo(
+  core: ResolvedEpisodeCore,
+  requested: StreamServerId,
+  used: ActiveStreamServerId
+): ResolvedEpisodeStream {
+  return {
+    ...core,
+    server: { requested, used, label: STREAM_SERVER_LABELS[used] },
+  };
+}
+
+const STREAM_ERROR_RANK: Record<StreamErrorCode, number> = {
+  invalid_request: 0,
+  dub_unavailable: 1,
+  sub_unavailable: 1,
+  episode_unavailable: 2,
+  episode_not_found: 2,
+  not_found: 3,
+  stream_unavailable: 4,
+  upstream_error: 5,
+};
+
+function pickPreferredStreamError(errors: StreamError[]): StreamError {
+  let best = errors[errors.length - 1];
+  for (const err of errors) {
+    if (STREAM_ERROR_RANK[err.code] < STREAM_ERROR_RANK[best.code]) best = err;
+  }
+  return best;
+}
+
+async function resolveEpisodeViaAnimeHub(
+  meta: AnilistMatchMeta,
+  episode: number,
+  audio: StreamAudio
+): Promise<ResolvedEpisodeCore> {
   const series = await resolveSeries(meta);
   const ep = series.episodes.find((e) => e.number === episode);
   if (!ep) {
@@ -1012,20 +1192,7 @@ async function resolveEpisodeInternal(
   }
 
   const stream = await resolveMegaPlayStream(iframeUrl, audio);
-  const fileWithAudio = withAudioType(stream.file, audio);
-  let finalUrl = fileWithAudio;
-
-  // The CDN works without a token today, but the official player signs requests too.
-  // Probe first; only attach a short-lived signed token when the plain URL is rejected.
-  const plainOk = await probeStreamUrl(fileWithAudio, `${MEGAPLAY_BASE}/`);
-  if (!plainOk) {
-    const tokenUrl = withCdnToken(fileWithAudio);
-    const tokenOk = await probeStreamUrl(tokenUrl, `${MEGAPLAY_BASE}/`);
-    if (tokenOk) {
-      finalUrl = tokenUrl;
-    }
-  }
-
+  const finalUrl = await preparePlayableStreamUrl(stream.file, audio);
   registerSubtitleUrls(stream.tracks);
   registerStreamUrl(finalUrl);
 
@@ -1056,14 +1223,73 @@ async function resolveEpisodeInternal(
 
 const STREAM_TTL_MS = 10 * 60 * 1000;
 
+async function resolveEpisodeForServer(
+  meta: AnilistMatchMeta,
+  episode: number,
+  audio: StreamAudio,
+  server: StreamServerId
+): Promise<ResolvedEpisodeStream> {
+  if (server === 'animehub') {
+    const core = await resolveEpisodeViaAnimeHub(meta, episode, audio);
+    return attachServerInfo(core, server, 'animehub');
+  }
+
+  if (server === 'megaplay' || server === 'megaplay-backup') {
+    const cdnParam: MegaPlayCdn = server === 'megaplay' ? 'tcdn' : 'bcdn';
+    const embed = await resolveMegaPlayDirectEmbed(meta, episode, audio);
+    const core = await resolveMegaPlayDirectCore(meta, embed, episode, audio, cdnParam, server);
+    return attachServerInfo(core, server, server);
+  }
+
+  // auto: direct MegaPlay (primary CDN, then backup CDN) -> AnimeHub mapping fallback.
+  const errors: StreamError[] = [];
+  let embed: { via: MegaPlayEmbedKind; pageUrl: string; dataId: string } | null = null;
+  try {
+    embed = await resolveMegaPlayDirectEmbed(meta, episode, audio);
+  } catch (err) {
+    if (err instanceof StreamError) errors.push(err);
+    else throw err;
+  }
+
+  if (embed) {
+    for (const cdnParam of ['tcdn', 'bcdn'] as const) {
+      const used: ActiveStreamServerId = cdnParam === 'tcdn' ? 'megaplay' : 'megaplay-backup';
+      try {
+        const core = await resolveMegaPlayDirectCore(meta, embed, episode, audio, cdnParam, used);
+        return attachServerInfo(core, 'auto', used);
+      } catch (err) {
+        if (err instanceof StreamError) errors.push(err);
+        else throw err;
+      }
+    }
+  }
+
+  try {
+    const core = await resolveEpisodeViaAnimeHub(meta, episode, audio);
+    return attachServerInfo(core, 'auto', 'animehub');
+  } catch (err) {
+    if (err instanceof StreamError) errors.push(err);
+    else throw err;
+  }
+
+  throw pickPreferredStreamError(errors);
+}
+
 export async function resolveEpisodeStream(
   meta: AnilistMatchMeta,
   episode: number,
-  audio: StreamAudio
+  audio: StreamAudio,
+  server: StreamServerId = 'auto'
 ): Promise<ResolvedEpisodeStream> {
-  const cacheKey = `stream:${meta.id}:${episode}:${audio}`;
+  if (!isStreamServerId(server)) {
+    throw new StreamError('invalid_request', 'Invalid stream server', 400);
+  }
+  if (!Number.isFinite(episode) || episode <= 0) {
+    throw new StreamError('invalid_request', 'Episode must be a positive number', 400);
+  }
+  const cacheKey = `stream:${meta.id}:${episode}:${audio}:${server}`;
   return dedupe(cacheKey, async () => {
-    const resolved = await resolveEpisodeInternal(meta, episode, audio);
+    const resolved = await resolveEpisodeForServer(meta, episode, audio, server);
     cacheSet(cacheKey, resolved, resolved.source.type === 'hls' ? STREAM_TTL_MS : 60 * 1000);
     return resolved;
   });

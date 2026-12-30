@@ -31,8 +31,10 @@ import {
   fetchStreamSeries,
   proxiedSubtitleUrl,
   streamErrorMessage,
+  streamServerLabel,
   type EpisodeStreamResponse,
   type StreamSeries,
+  type StreamServerId,
 } from './services/streamApi';
 import {
   type UserDataBundle,
@@ -40,11 +42,13 @@ import {
   exportPortableBackup,
   loadAccounts,
   loadActiveProfile,
+  loadStreamServer,
   loadTheme,
   loadUserData,
   parsePortableBackup,
   removeWatchHistoryItem,
   saveActiveProfile,
+  saveStreamServer,
   saveTheme,
   saveUserData,
   switchToGuest,
@@ -130,13 +134,32 @@ export default function App() {
     audio: StreamAudio;
   } | null>(null);
   const [streamReloadNonce, setStreamReloadNonce] = useState(0);
+  const [watchServer, setWatchServer] = useState<StreamServerId>(() => loadStreamServer());
+  const [streamSwitching, setStreamSwitching] = useState(false);
   const streamRequestRef = useRef(0);
+  // Last request that actually produced the source currently on screen.
+  const activeStreamRef = useRef<{
+    animeId: number;
+    episode: number;
+    audio: StreamAudio;
+    requestedServer: StreamServerId;
+    reloadNonce: number;
+  } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
     }, 2400);
+  }, []);
+
+  // Remember the preferred stream server across episodes and sessions.
+  useEffect(() => {
+    saveStreamServer(watchServer);
+  }, [watchServer]);
+
+  const handleServerChange = useCallback((server: StreamServerId) => {
+    setWatchServer(server);
   }, []);
 
   // Sync theme to documentElement
@@ -333,33 +356,71 @@ export default function App() {
     };
   }, [activeView, watchMedia?.id]);
 
-  // Resolve the actual playable stream whenever the anime, episode or audio track changes.
+  // Resolve the actual playable stream whenever the anime, episode, audio track or
+  // selected server changes.
   useEffect(() => {
     if (activeView !== 'watch' || !watchMedia) return;
     const animeId = watchMedia.id;
+    const active = activeStreamRef.current;
+    const sameContent = Boolean(
+      active &&
+        active.animeId === animeId &&
+        active.episode === watchEpisode &&
+        active.audio === watchAudio
+    );
+    // Nothing changed since this stream was resolved (e.g. a failed server switch
+    // restored the previous selection): keep the player that is already on screen.
+    if (
+      sameContent &&
+      active &&
+      active.requestedServer === watchServer &&
+      active.reloadNonce === streamReloadNonce
+    ) {
+      setStreamSwitching(false);
+      setStreamLoading(false);
+      return;
+    }
+    // A server switch keeps the current player mounted so playback position survives;
+    // the new source replaces it once it resolves.
+    const isServerSwitch = sameContent && active?.reloadNonce === streamReloadNonce;
     const requestId = ++streamRequestRef.current;
     const controller = new AbortController();
     setStreamLoading(true);
     setStreamError(null);
-    setStreamSource(null);
-    setStreamContext(null);
-    setStreamSubtitles([]);
-    setStreamIntro(null);
+    if (isServerSwitch) {
+      setStreamSwitching(true);
+    } else {
+      // The current player is about to be replaced, so nothing is active on screen
+      // anymore. Clearing this also makes returning to a previous episode/audio
+      // re-resolve instead of hitting the "already active" skip below.
+      activeStreamRef.current = null;
+      setStreamSwitching(false);
+      setStreamSource(null);
+      setStreamContext(null);
+      setStreamSubtitles([]);
+      setStreamIntro(null);
+    }
 
     const run = async () => {
       try {
         let data: EpisodeStreamResponse;
         try {
-          data = await fetchEpisodeStream(animeId, watchEpisode, watchAudio, controller.signal);
+          data = await fetchEpisodeStream(
+            animeId,
+            watchEpisode,
+            watchAudio,
+            watchServer,
+            controller.signal
+          );
         } catch (err) {
-          if (err instanceof StreamApiError && err.code === 'dub_unavailable' && watchAudio === 'dub') {
+          if (!isServerSwitch && err instanceof StreamApiError && err.code === 'dub_unavailable' && watchAudio === 'dub') {
             if (requestId !== streamRequestRef.current) return;
             showToast('Dub is not available for this episode — switching to sub.');
             setStreamLoading(false);
             setWatchAudio('sub');
             return;
           }
-          if (err instanceof StreamApiError && err.code === 'sub_unavailable' && watchAudio === 'sub') {
+          if (!isServerSwitch && err instanceof StreamApiError && err.code === 'sub_unavailable' && watchAudio === 'sub') {
             if (requestId !== streamRequestRef.current) return;
             showToast('Sub is not available for this episode — switching to dub.');
             setStreamLoading(false);
@@ -369,12 +430,20 @@ export default function App() {
           throw err;
         }
         if (requestId !== streamRequestRef.current) return;
+        activeStreamRef.current = {
+          animeId,
+          episode: watchEpisode,
+          audio: watchAudio,
+          requestedServer: watchServer,
+          reloadNonce: streamReloadNonce,
+        };
         setStreamSource({
           url: data.source.url,
           type: data.source.type,
           label: data.source.label,
           audio: data.source.audio,
           updatedAt: data.source.updatedAt || Date.now(),
+          server: data.server,
         });
         // Browsers can only render WebVTT tracks; ASS/SRT tracks and thumbnails are ignored.
         const vttTracks = data.subtitles.filter(
@@ -394,10 +463,26 @@ export default function App() {
         setStreamIntro(data.intro);
         setStreamContext({ animeId, episode: watchEpisode, audio: watchAudio });
         setStreamLoading(false);
+        setStreamSwitching(false);
         setStreamError(null);
       } catch (err) {
         if (controller.signal.aborted || requestId !== streamRequestRef.current) return;
         if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (isServerSwitch && active) {
+          // Keep the working stream on screen and restore the previous selection.
+          showToast(
+            `${streamServerLabel(watchServer)} failed — keeping ${streamServerLabel(
+              active.requestedServer
+            )}.`
+          );
+          setStreamLoading(false);
+          setStreamSwitching(false);
+          if (watchServer !== active.requestedServer) {
+            setWatchServer(active.requestedServer);
+          }
+          return;
+        }
+        activeStreamRef.current = null;
         setStreamError({
           message: streamErrorMessage(err),
           animeId,
@@ -405,11 +490,12 @@ export default function App() {
           audio: watchAudio,
         });
         setStreamLoading(false);
+        setStreamSwitching(false);
       }
     };
     void run();
     return () => controller.abort();
-  }, [activeView, watchMedia?.id, watchEpisode, watchAudio, streamReloadNonce, showToast]);
+  }, [activeView, watchMedia?.id, watchEpisode, watchAudio, watchServer, streamReloadNonce, showToast]);
 
   const handlePlayHistory = useCallback(
     (entry: WatchHistoryEntry) => {
@@ -709,10 +795,13 @@ export default function App() {
                   streamError={activeStreamError}
                   streamSeries={activeStreamSeries}
                   audio={watchAudio}
+                  server={watchServer}
+                  serverSwitching={streamSwitching}
                   isSaved={watchMedia ? userData.watchlist.includes(watchMedia.id) : false}
                   onBack={() => navigate(prevView)}
                   onEpisodeChange={setWatchEpisode}
                   onAudioChange={setWatchAudio}
+                  onServerChange={handleServerChange}
                   onRetryStream={() => setStreamReloadNonce((n) => n + 1)}
                   onProgress={handleProgress}
                   onToggleSave={handleToggleSave}

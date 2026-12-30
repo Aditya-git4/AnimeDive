@@ -59,12 +59,22 @@ export interface HomeCatalogResponse {
   source: 'anilist' | 'fallback';
 }
 
+export type StreamServerId = 'auto' | 'megaplay' | 'megaplay-backup' | 'animehub';
+export type ActiveStreamServerId = Exclude<StreamServerId, 'auto'>;
+
+export interface StreamServerInfo {
+  requested: StreamServerId;
+  used: ActiveStreamServerId;
+  label: string;
+}
+
 export interface CustomStreamSource {
   url: string;
   type: 'auto' | 'hls' | 'mp4' | 'embed';
   label: string;
   audio: 'sub' | 'dub';
   updatedAt: number;
+  server?: StreamServerInfo;
 }
 
 export interface WatchHistoryEntry {

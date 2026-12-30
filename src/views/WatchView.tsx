@@ -4,12 +4,13 @@ import {
   type AnimeMedia,
   type CustomStreamSource,
   type StreamAudio,
+  type StreamServerId,
   type WatchHistoryEntry,
   getDisplayTitle,
   stripHtml,
 } from '../types/anime';
 import { formatCountdown } from '../services/storage';
-import type { StreamSeries } from '../services/streamApi';
+import { STREAM_SERVERS, type StreamSeries } from '../services/streamApi';
 import { CustomPlayer } from '../components/CustomPlayer';
 import { AnimeCard } from '../components/AnimeCard';
 import { SafeImage } from '../components/SafeImage';
@@ -27,10 +28,13 @@ interface WatchViewProps {
   streamError: string | null;
   streamSeries: StreamSeries | null;
   audio: StreamAudio;
+  server: StreamServerId;
+  serverSwitching: boolean;
   isSaved: boolean;
   onBack: () => void;
   onEpisodeChange: (episode: number) => void;
   onAudioChange: (audio: StreamAudio) => void;
+  onServerChange: (server: StreamServerId) => void;
   onRetryStream: () => void;
   onProgress: (currentTime: number, duration: number, audio: StreamAudio) => void;
   onToggleSave: (media: AnimeMedia) => void;
@@ -58,10 +62,13 @@ export function WatchView({
   streamError,
   streamSeries,
   audio,
+  server,
+  serverSwitching,
   isSaved,
   onBack,
   onEpisodeChange,
   onAudioChange,
+  onServerChange,
   onRetryStream,
   onProgress,
   onToggleSave,
@@ -181,7 +188,9 @@ export function WatchView({
               theaterMode={theaterMode}
               autoNext={autoNext}
               hasNextEpisode={nextEpisodeNumber !== null}
+              serverSwitching={serverSwitching}
               onAudioChange={onAudioChange}
+              onServerChange={onServerChange}
               onToggleTheater={() => setTheaterMode((p) => !p)}
               onToggleAutoNext={() => setAutoNext((p) => !p)}
               onNextEpisode={() => {
@@ -190,17 +199,42 @@ export function WatchView({
               onProgress={(ct, dur) => onProgress(ct, dur, audio)}
             />
           ) : streamError ? (
-            <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-3xl bg-black px-6 text-center text-white shadow-2xl shadow-black/40 ring-1 ring-white/10">
+            <div className="flex aspect-video min-h-[260px] w-full flex-col items-center justify-center gap-3 rounded-3xl bg-black px-4 py-6 text-center text-white shadow-2xl shadow-black/40 ring-1 ring-white/10 sm:px-6">
               <TriangleAlert className="h-8 w-8 text-[#FF7074]" />
               <p className="max-w-md text-sm text-white/90">{streamError}</p>
               <button
                 type="button"
                 onClick={onRetryStream}
-                className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[#FF5A5F] px-4 py-2 text-xs font-semibold text-white transition-transform active:scale-95 hover:bg-[#FF7074]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#FF5A5F] px-4 py-2 text-xs font-semibold text-white transition-transform active:scale-95 hover:bg-[#FF7074]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Try again
               </button>
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <span className="text-[10px] font-medium uppercase tracking-wide text-white/45">
+                  Server
+                </span>
+                {STREAM_SERVERS.map((option) => {
+                  const selected = server === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        if (!selected) onServerChange(option.id);
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors active:scale-95 ${
+                        selected
+                          ? 'bg-white text-black'
+                          : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : (
             <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-3xl bg-black text-white shadow-2xl shadow-black/40 ring-1 ring-white/10">

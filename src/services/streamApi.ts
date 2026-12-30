@@ -1,4 +1,26 @@
+import type { StreamServerId, StreamServerInfo } from '../types/anime';
+
+export type { StreamServerId, StreamServerInfo };
+
 export type StreamAudio = 'sub' | 'dub';
+
+export interface StreamServerOption {
+  id: StreamServerId;
+  label: string;
+  hint: string;
+}
+
+// Keep labels in sync with STREAM_SERVER_LABELS in server/gogoanime.ts.
+export const STREAM_SERVERS: readonly StreamServerOption[] = [
+  { id: 'auto', label: 'Auto', hint: 'Best available' },
+  { id: 'megaplay', label: 'MegaPlay CDN 1', hint: 'Primary CDN' },
+  { id: 'megaplay-backup', label: 'MegaPlay CDN 2', hint: 'Backup CDN' },
+  { id: 'animehub', label: 'AnimeHub', hint: 'Episode mapping' },
+];
+
+export function streamServerLabel(id: StreamServerId): string {
+  return STREAM_SERVERS.find((server) => server.id === id)?.label || id;
+}
 
 export interface StreamEpisode {
   number: number;
@@ -37,6 +59,8 @@ export interface EpisodeStreamResponse {
   episode: number;
   audio: StreamAudio;
   requestedAudio?: StreamAudio;
+  requestedServer?: StreamServerId;
+  server: StreamServerInfo;
   source: {
     url: string;
     type: 'hls' | 'mp4' | 'embed';
@@ -118,12 +142,14 @@ export async function fetchEpisodeStream(
   animeId: number,
   episode: number,
   audio: StreamAudio,
+  server: StreamServerId = 'auto',
   signal?: AbortSignal
 ): Promise<EpisodeStreamResponse> {
   const params = new URLSearchParams({
     animeId: String(animeId),
     episode: String(episode),
     audio,
+    server,
   });
   return requestJson<EpisodeStreamResponse>(`/api/stream/episode?${params.toString()}`, signal);
 }

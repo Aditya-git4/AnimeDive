@@ -16,8 +16,9 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { CustomStreamSource, StreamAudio } from '../types/anime';
+import type { CustomStreamSource, StreamAudio, StreamServerId } from '../types/anime';
 import { formatTimecode } from '../services/storage';
+import { STREAM_SERVERS } from '../services/streamApi';
 
 interface CustomPlayerProps {
   title: string;
@@ -33,7 +34,9 @@ interface CustomPlayerProps {
   theaterMode: boolean;
   autoNext: boolean;
   hasNextEpisode: boolean;
+  serverSwitching?: boolean;
   onAudioChange: (audio: StreamAudio) => void;
+  onServerChange?: (server: StreamServerId) => void;
   onToggleTheater: () => void;
   onToggleAutoNext: () => void;
   onNextEpisode: () => void;
@@ -98,7 +101,9 @@ export function CustomPlayer({
   theaterMode,
   autoNext,
   hasNextEpisode,
+  serverSwitching = false,
   onAudioChange,
+  onServerChange,
   onToggleTheater,
   onToggleAutoNext,
   onNextEpisode,
@@ -109,8 +114,14 @@ export function CustomPlayer({
   const hlsRef = useRef<Hls | null>(null);
   const controlsTimerRef = useRef<number | null>(null);
   const lastSavedRef = useRef<number>(0);
+  // Tracks in-place stream swaps (server switches) so playback can resume at the
+  // same spot instead of resetting the timeline.
+  const previousStreamRef = useRef<{ episode: number; url: string } | null>(null);
+  const pendingResumeRef = useRef<{ time: number; play: boolean } | null>(null);
+  const [containerHeight, setContainerHeight] = useState(0);
 
   const kind = detectStreamKind(source.url, source.type);
+  const selectedServer: StreamServerId = source.server?.requested ?? 'auto';
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
@@ -136,10 +147,39 @@ export function CustomPlayer({
   const hlsMediaRecoveredRef = useRef(false);
   const hlsNetworkRetriedRef = useRef(false);
 
-  // Reset per-playback state only when the stream or episode actually changes.
+  // Measure the player so the settings popover can scroll inside small/phone players.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => setContainerHeight(el.getBoundingClientRect().height);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Reset per-playback state when the stream or episode actually changes.
   // `initialTime` comes from watch history and updates every few seconds while
   // playing; depending on it here would reset the timeline back to 0:00.
   useEffect(() => {
+    const previous = previousStreamRef.current;
+    previousStreamRef.current = { episode, url: source.url };
+    // Same episode but a different stream (server switch): keep the timeline and
+    // remember where to continue once the new stream is ready.
+    if (previous && previous.episode === episode) {
+      const video = videoRef.current;
+      const resumeTime =
+        video && Number.isFinite(video.currentTime) && video.currentTime > 0
+          ? video.currentTime
+          : currentTime;
+      const wasPlaying = video ? !video.paused && !video.ended : isPlaying;
+      pendingResumeRef.current = resumeTime > 1 ? { time: resumeTime, play: wasPlaying } : null;
+      // If autoplay is blocked after the switch, reflect the real paused state in the UI.
+      if (!wasPlaying) setIsPlaying(false);
+      setErrorMsg(null);
+      return;
+    }
+    pendingResumeRef.current = null;
     setResumePromptTime(initialTime > 12 ? initialTime : null);
     setErrorMsg(null);
     setCurrentTime(0);
@@ -149,7 +189,33 @@ export function CustomPlayer({
     setActiveSubtitle(-1);
     lastSavedRef.current = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source.url, episode]);
+  }, [source.url, episode, source.server?.requested]);
+
+  // Seek the freshly attached stream back to where the previous server left off.
+  const applyPendingResume = useCallback(() => {
+    const video = videoRef.current;
+    const pending = pendingResumeRef.current;
+    if (!video || !pending) return;
+    if (video.readyState < 1 || !Number.isFinite(video.duration) || video.duration <= 0) return;
+    pendingResumeRef.current = null;
+    const target = Math.min(pending.time, Math.max(0, video.duration - 0.5));
+    if (target > 0) {
+      try {
+        video.currentTime = target;
+      } catch {
+        // ignore seek failures while the new stream is still opening
+      }
+    }
+    setCurrentTime(target);
+    lastSavedRef.current = target;
+    if (pending.play) {
+      video.play().catch(() => {
+        // Autoplay was blocked after the switch; keep the resumed position and show controls.
+        setIsPlaying(false);
+        setShowControls(true);
+      });
+    }
+  }, []);
 
   // Attach HLS / MP4 source
   useEffect(() => {
@@ -231,7 +297,7 @@ export function CustomPlayer({
         hlsRef.current = null;
       }
     };
-  }, [source.url, kind, retryNonce]);
+  }, [source.url, kind, retryNonce, source.server?.requested]);
 
   // Keep controls auto-hiding smoothly while playing
   const wakeControls = useCallback(() => {
@@ -446,6 +512,9 @@ export function CustomPlayer({
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
+    // While switching to another server, ignore the temporary 0:00 from the new
+    // media element until applyPendingResume has moved it back into place.
+    if (pendingResumeRef.current) return;
     const ct = video.currentTime;
     const dur = video.duration || 0;
     setCurrentTime(ct);
@@ -568,7 +637,9 @@ export function CustomPlayer({
               if (videoRef.current) {
                 setDuration(videoRef.current.duration || 0);
                 videoRef.current.volume = volume;
+                videoRef.current.muted = isMuted;
                 videoRef.current.playbackRate = playbackRate;
+                applyPendingResume();
               }
             }}
             onDurationChange={() => {
@@ -676,7 +747,7 @@ export function CustomPlayer({
 
           {/* Error overlay */}
           {errorMsg && (
-            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-black/85 p-6 text-center backdrop-blur-md">
+            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black/85 p-4 text-center backdrop-blur-md">
               <p className="max-w-md text-sm text-white/90">{errorMsg}</p>
               <button
                 type="button"
@@ -686,6 +757,31 @@ export function CustomPlayer({
                 <RotateCcw className="h-3.5 w-3.5" />
                 Try again
               </button>
+              {onServerChange && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-white/45">
+                    Server
+                  </span>
+                  {STREAM_SERVERS.map((option) => {
+                    const selected = selectedServer === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        disabled={selected || serverSwitching}
+                        onClick={() => onServerChange(option.id)}
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors active:scale-95 ${
+                          selected
+                            ? 'bg-white text-black'
+                            : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -704,7 +800,8 @@ export function CustomPlayer({
                     {title} · Ep {episode}
                   </p>
                   <p className="truncate text-[11px] text-white/70">
-                    {source.label} · {kind.toUpperCase()} · {audio.toUpperCase()}
+                    {source.label} · {kind.toUpperCase()}
+                    {serverSwitching ? ' · switching server…' : ''}
                   </p>
                 </div>
 
@@ -965,116 +1062,6 @@ export function CustomPlayer({
                       )}
                     </button>
 
-                    {/* Settings glass popover */}
-                    <AnimatePresence>
-                      {showSettings && (
-                        <motion.div
-                          initial={{ opacity: 0, y: 8, scale: 0.96 }}
-                          animate={{ opacity: 1, y: 0, scale: 1 }}
-                          exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                          className="absolute bottom-11 right-0 z-30 w-56 rounded-2xl border border-white/15 bg-[#12141c]/95 p-3.5 text-xs text-white shadow-2xl backdrop-blur-2xl"
-                        >
-                          <div className="mb-3">
-                            <p className="mb-1.5 font-medium text-white/60">Speed</p>
-                            <div className="grid grid-cols-5 gap-1">
-                              {[0.75, 1, 1.25, 1.5, 2].map((r) => (
-                                <button
-                                  key={r}
-                                  type="button"
-                                  onClick={() => handleRateChange(r)}
-                                  className={`rounded-lg py-1 font-mono text-[11px] transition-colors ${
-                                    playbackRate === r
-                                      ? 'bg-[#FF5A5F] text-white'
-                                      : 'bg-white/10 text-white/80 hover:bg-white/20'
-                                  }`}
-                                >
-                                  {r}x
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          {qualityLevels.length > 0 && (
-                            <div className="mb-3">
-                              <p className="mb-1.5 font-medium text-white/60">Quality</p>
-                              <div className="flex flex-wrap gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleQualityChange(-1)}
-                                  className={`rounded-lg px-2 py-1 text-[11px] ${
-                                    activeQuality === -1
-                                      ? 'bg-[#FF5A5F] text-white'
-                                      : 'bg-white/10 text-white/80 hover:bg-white/20'
-                                  }`}
-                                >
-                                  Auto
-                                </button>
-                                {qualityLevels.map((lvl) => (
-                                  <button
-                                    key={lvl.index}
-                                    type="button"
-                                    onClick={() => handleQualityChange(lvl.index)}
-                                    className={`rounded-lg px-2 py-1 text-[11px] tabular-nums ${
-                                      activeQuality === lvl.index
-                                        ? 'bg-[#FF5A5F] text-white'
-                                        : 'bg-white/10 text-white/80 hover:bg-white/20'
-                                    }`}
-                                  >
-                                    {lvl.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {subtitles.length > 0 && (
-                            <div className="mb-3">
-                              <p className="mb-1.5 font-medium text-white/60">Subtitles</p>
-                              <div className="flex flex-wrap gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveSubtitle(-1)}
-                                  className={`rounded-lg px-2 py-1 text-[11px] ${
-                                    activeSubtitle === -1
-                                      ? 'bg-[#FF5A5F] text-white'
-                                      : 'bg-white/10 text-white/80 hover:bg-white/20'
-                                  }`}
-                                >
-                                  Off
-                                </button>
-                                {subtitles.map((track, idx) => (
-                                  <button
-                                    key={`${track.url}-${idx}`}
-                                    type="button"
-                                    onClick={() => setActiveSubtitle(idx)}
-                                    className={`rounded-lg px-2 py-1 text-[11px] ${
-                                      activeSubtitle === idx
-                                        ? 'bg-[#FF5A5F] text-white'
-                                        : 'bg-white/10 text-white/80 hover:bg-white/20'
-                                    }`}
-                                  >
-                                    {track.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={onToggleAutoNext}
-                            className="flex w-full items-center justify-between rounded-xl bg-white/10 px-3 py-2 text-[11px] font-medium hover:bg-white/15"
-                          >
-                            <span>Auto-next episode</span>
-                            <span
-                              className={autoNext ? 'text-[#FF7074]' : 'text-white/50'}
-                            >
-                              {autoNext ? 'On' : 'Off'}
-                            </span>
-                          </button>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
                   </div>
                 </div>
               </motion.div>
@@ -1082,6 +1069,168 @@ export function CustomPlayer({
           </AnimatePresence>
         </>
       )}
+
+      {/* Settings glass popover — anchored to the player so it can be height-limited and scroll */}
+      <AnimatePresence>
+        {showSettings && kind !== 'embed' && (
+          <motion.div
+            initial={{ opacity: 0, y: 8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.96 }}
+            style={{
+              maxHeight: containerHeight > 0 ? Math.max(140, containerHeight - 76) : undefined,
+            }}
+            className="no-scrollbar absolute bottom-[3.75rem] right-3 z-40 w-64 overflow-y-auto rounded-2xl border border-white/15 bg-[#12141c]/95 p-3.5 text-xs text-white shadow-2xl backdrop-blur-2xl sm:right-4"
+          >
+            <div className="mb-3">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p className="font-medium text-white/60">Server</p>
+                {serverSwitching && (
+                  <span className="flex items-center gap-1 text-[10px] text-[#FF7074]">
+                    <span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border border-[#FF7074]/40 border-t-[#FF7074]" />
+                    Switching
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {STREAM_SERVERS.map((option) => {
+                  const selected = selectedServer === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      title={option.hint}
+                      aria-pressed={selected}
+                      disabled={!onServerChange}
+                      onClick={() => {
+                        if (!selected && onServerChange) onServerChange(option.id);
+                      }}
+                      className={`min-w-0 rounded-lg px-2 py-1.5 text-left transition-colors active:scale-95 ${
+                        selected
+                          ? 'bg-[#FF5A5F] text-white'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      <span className="block truncate text-[11px] font-medium">
+                        {option.label}
+                      </span>
+                      <span
+                        className={`block truncate text-[10px] ${
+                          selected ? 'text-white/80' : 'text-white/45'
+                        }`}
+                      >
+                        {selected && source.server && option.id === 'auto'
+                          ? `Using ${source.server.label}`
+                          : option.hint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[10px] leading-snug text-white/40">
+                Switch servers if playback buffers or stalls.
+              </p>
+            </div>
+
+            <div className="mb-3">
+              <p className="mb-1.5 font-medium text-white/60">Speed</p>
+              <div className="grid grid-cols-5 gap-1">
+                {[0.75, 1, 1.25, 1.5, 2].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => handleRateChange(r)}
+                    className={`rounded-lg py-1 font-mono text-[11px] transition-colors ${
+                      playbackRate === r
+                        ? 'bg-[#FF5A5F] text-white'
+                        : 'bg-white/10 text-white/80 hover:bg-white/20'
+                    }`}
+                  >
+                    {r}x
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {qualityLevels.length > 0 && (
+              <div className="mb-3">
+                <p className="mb-1.5 font-medium text-white/60">Quality</p>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleQualityChange(-1)}
+                    className={`rounded-lg px-2 py-1 text-[11px] ${
+                      activeQuality === -1
+                        ? 'bg-[#FF5A5F] text-white'
+                        : 'bg-white/10 text-white/80 hover:bg-white/20'
+                    }`}
+                  >
+                    Auto
+                  </button>
+                  {qualityLevels.map((lvl) => (
+                    <button
+                      key={lvl.index}
+                      type="button"
+                      onClick={() => handleQualityChange(lvl.index)}
+                      className={`rounded-lg px-2 py-1 text-[11px] tabular-nums ${
+                        activeQuality === lvl.index
+                          ? 'bg-[#FF5A5F] text-white'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {lvl.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {subtitles.length > 0 && (
+              <div className="mb-3">
+                <p className="mb-1.5 font-medium text-white/60">Subtitles</p>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSubtitle(-1)}
+                    className={`rounded-lg px-2 py-1 text-[11px] ${
+                      activeSubtitle === -1
+                        ? 'bg-[#FF5A5F] text-white'
+                        : 'bg-white/10 text-white/80 hover:bg-white/20'
+                    }`}
+                  >
+                    Off
+                  </button>
+                  {subtitles.map((track, idx) => (
+                    <button
+                      key={`${track.url}-${idx}`}
+                      type="button"
+                      onClick={() => setActiveSubtitle(idx)}
+                      className={`rounded-lg px-2 py-1 text-[11px] ${
+                        activeSubtitle === idx
+                          ? 'bg-[#FF5A5F] text-white'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {track.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleAutoNext}
+              className="flex w-full items-center justify-between rounded-xl bg-white/10 px-3 py-2 text-[11px] font-medium hover:bg-white/15"
+            >
+              <span>Auto-next episode</span>
+              <span className={autoNext ? 'text-[#FF7074]' : 'text-white/50'}>
+                {autoNext ? 'On' : 'Off'}
+              </span>
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
