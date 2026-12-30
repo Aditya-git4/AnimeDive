@@ -11,7 +11,7 @@ import {
   resolveSeries,
   type AnilistMatchMeta,
   type StreamAudio,
-} from './server/gogoanime';
+} from './server/gogoanime.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
