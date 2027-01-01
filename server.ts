@@ -148,12 +148,39 @@ function normalizeMedia(raw: Record<string, unknown>) {
   };
 }
 
+function resolveTrustProxySetting(): string | number {
+  const override = process.env.TRUST_PROXY?.trim();
+  if (override) {
+    const asNum = Number(override);
+    return Number.isInteger(asNum) && asNum >= 0 ? asNum : override;
+  }
+  // Vercel and Render each place a managed edge/load balancer 1 hop in front of the app.
+  // Oracle VM runs behind local Caddy on 127.0.0.1 / ::1, so only loopback is trusted there.
+  if (process.env.VERCEL || process.env.RENDER) {
+    return 1;
+  }
+  return 'loopback';
+}
+
+function getClientIp(req: express.Request): string {
+  if (process.env.VERCEL) {
+    const vercelForwarded = req.headers['x-vercel-forwarded-for'];
+    if (typeof vercelForwarded === 'string' && vercelForwarded.trim()) {
+      const parts = vercelForwarded.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1];
+    }
+    const realIp = req.headers['x-real-ip'];
+    if (typeof realIp === 'string' && realIp.trim()) {
+      return realIp.trim();
+    }
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
 export function createApiApp() {
   const app = express();
   app.disable('x-powered-by');
-  // Trust ONLY the local loopback reverse proxy (Caddy on 127.0.0.1 / ::1)
-  // so spoofed X-Forwarded-For values from clients cannot bypass rate limits.
-  app.set('trust proxy', 'loopback');
+  app.set('trust proxy', resolveTrustProxySetting());
   app.use(express.json({ limit: '1mb' }));
 
   // Baseline security headers
@@ -223,7 +250,7 @@ export function createApiApp() {
           if (now > v.resetAt) rateBuckets.delete(k);
         }
       }
-      const ip = req.ip || req.socket.remoteAddress || 'unknown';
+      const ip = getClientIp(req);
       const key = `${bucketName}:${ip}`;
       const existing = rateBuckets.get(key);
       if (!existing || now > existing.resetAt) {

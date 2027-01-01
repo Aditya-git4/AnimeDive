@@ -154,10 +154,24 @@ const streamHostAllowList = new Set<string>();
 // Stateless HMAC signing so proxied HLS playlists, segments, and subtitles work
 // across ephemeral serverless containers (e.g. Vercel) without shared memory.
 // In production, set PROXY_SIGN_SECRET to a strong random value (32+ bytes hex).
-const PROXY_SIGN_SECRET =
-  process.env.PROXY_SIGN_SECRET ||
-  process.env.STREAM_PROXY_SECRET ||
-  crypto.randomBytes(32).toString('hex');
+// Refuse the retired public fallback value by comparing its SHA-256 digest (never stored in plaintext).
+const RETIRED_PROXY_SECRET_SHA256 =
+  '465caff59726f662a93e3f48e8922c658d50f6abec0b644f0539ca8f198b7ef4';
+
+export function resolveProxySignSecret(rawEnv?: string): string {
+  const candidate = (rawEnv ?? process.env.PROXY_SIGN_SECRET ?? process.env.STREAM_PROXY_SECRET ?? '').trim();
+  if (candidate) {
+    const digest = crypto.createHash('sha256').update(candidate).digest('hex');
+    if (digest === RETIRED_PROXY_SECRET_SHA256) {
+      throw new Error('PROXY_SIGN_SECRET is set to the retired public fallback value; generate a random secret instead.');
+    }
+    return candidate;
+  }
+  console.warn('[security] PROXY_SIGN_SECRET is not set; using ephemeral random per-process secret.');
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const PROXY_SIGN_SECRET = resolveProxySignSecret();
 
 function ipv4ToInt(ip: string): number | null {
   const parts = ip.split('.');
