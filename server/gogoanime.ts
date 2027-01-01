@@ -149,8 +149,32 @@ const streamHostAllowList = new Set<string>();
 
 // Stateless HMAC signing so proxied HLS playlists, segments, and subtitles work
 // across ephemeral serverless containers (e.g. Vercel) without shared memory.
+// In production, set PROXY_SIGN_SECRET to a strong random value (32+ bytes hex).
 const PROXY_SIGN_SECRET =
-  process.env.PROXY_SIGN_SECRET || process.env.STREAM_PROXY_SECRET || 'anime-type-stateless-proxy-v1';
+  process.env.PROXY_SIGN_SECRET ||
+  process.env.STREAM_PROXY_SECRET ||
+  crypto.randomBytes(32).toString('hex');
+
+function isPrivateOrLocalHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || h === '0.0.0.0' || h === '::1' || h.endsWith('.local')) {
+    return true;
+  }
+  if (/^(127\.|10\.|169\.254\.|192\.168\.|0\.)/.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (/^(fc|fd|fe80):/i.test(h)) return true;
+  return false;
+}
+
+function isSafeExternalUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    return !isPrivateOrLocalHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
 
 function computeProxySignature(url: string, exp: number): string {
   return crypto
@@ -1310,6 +1334,9 @@ export async function fetchSubtitle(
   exp?: string,
   sig?: string
 ): Promise<{ body: string; contentType: string }> {
+  if (!isSafeExternalUrl(url)) {
+    throw new StreamError('invalid_request', 'Blocked unsafe subtitle URL', 403);
+  }
   if (!isAllowedSubtitleUrl(url) && !verifyProxySignature(url, exp, sig)) {
     throw new StreamError('invalid_request', 'Subtitle URL is not recognized or has expired', 403);
   }
@@ -1428,6 +1455,9 @@ export async function proxyHlsAsset(
   exp?: string,
   sig?: string
 ): Promise<ProxiedHlsAsset> {
+  if (!isSafeExternalUrl(url)) {
+    throw new StreamError('invalid_request', 'Blocked unsafe stream URL', 403);
+  }
   if (!isAllowedStreamUrl(url) && !verifyProxySignature(url, exp, sig)) {
     throw new StreamError('invalid_request', 'Stream URL is not recognized or has expired', 403);
   }

@@ -150,7 +150,102 @@ function normalizeMedia(raw: Record<string, unknown>) {
 
 export function createApiApp() {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
+
+  // Baseline security headers
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com data:",
+        "img-src 'self' https: data: blob:",
+        "media-src 'self' https: blob:",
+        "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://graphql.anilist.co https:",
+        "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://www.youtube.com https:",
+        "frame-ancestors 'none'",
+        "base-uri 'self'",
+        "object-src 'none'",
+      ].join('; ')
+    );
+    next();
+  });
+
+  // Strict CORS allowlist for cross-origin API calls
+  const ALLOWED_ORIGINS = new Set([
+    'https://animetype.linkpc.net',
+    'https://www.animetype.linkpc.net',
+    'https://anime-dive.vercel.app',
+    'https://anime-type.onrender.com',
+    'https://137-23-52-117.sslip.io',
+  ]);
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (typeof origin === 'string') {
+      const isLocal = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+      if (ALLOWED_ORIGINS.has(origin) || (process.env.NODE_ENV !== 'production' && isLocal)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range');
+      } else {
+        res.status(403).json({ error: 'Origin not allowed' });
+        return;
+      }
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
+  // Lightweight per-IP rate limiter (zero external dependencies)
+  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  function makeRateLimiter(bucketName: string, maxRequests: number, windowMs: number) {
+    return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const now = Date.now();
+      if (rateBuckets.size > 5000) {
+        for (const [k, v] of rateBuckets) {
+          if (now > v.resetAt) rateBuckets.delete(k);
+        }
+      }
+      const ip = req.ip || req.socket.remoteAddress || 'unknown';
+      const key = `${bucketName}:${ip}`;
+      const existing = rateBuckets.get(key);
+      if (!existing || now > existing.resetAt) {
+        rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+        next();
+        return;
+      }
+      existing.count += 1;
+      if (existing.count > maxRequests) {
+        const retryAfter = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+        res.setHeader('Retry-After', String(retryAfter));
+        res.status(429).json({ error: 'Too many requests. Please slow down.' });
+        return;
+      }
+      next();
+    };
+  }
+
+  app.use('/api/anime', makeRateLimiter('anime', 90, 60 * 1000));
+  app.use('/api/stream/series', makeRateLimiter('stream-meta', 45, 60 * 1000));
+  app.use('/api/stream/episode', makeRateLimiter('stream-ep', 45, 60 * 1000));
+  app.use('/api/stream/hls', makeRateLimiter('hls', 600, 60 * 1000));
+  app.use('/api/stream/subtitle', makeRateLimiter('sub', 120, 60 * 1000));
+  app.use('/api/tmdb', makeRateLimiter('tmdb', 30, 60 * 1000));
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -607,8 +702,9 @@ async function createApp() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Anime Type server listening on http://0.0.0.0:${PORT}`);
+  const bindHost = process.env.BIND_HOST || '0.0.0.0';
+  app.listen(PORT, bindHost, () => {
+    console.log(`Anime Type server listening on http://${bindHost}:${PORT}`);
   });
 }
 
