@@ -39,8 +39,29 @@ service cloud.firestore {
       return val is string && val.size() <= maxLen;
     }
 
+    function isValidListItem(arr, idx) {
+      return arr.size() <= idx || (arr[idx] is string && arr[idx].size() > 0 && arr[idx].size() <= 40);
+    }
+
     function isValidStringList(arr, maxSize) {
-      return arr is list && arr.size() <= maxSize && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 40));
+      return arr is list
+        && maxSize <= 15
+        && arr.size() <= maxSize
+        && isValidListItem(arr, 0)
+        && isValidListItem(arr, 1)
+        && isValidListItem(arr, 2)
+        && isValidListItem(arr, 3)
+        && isValidListItem(arr, 4)
+        && isValidListItem(arr, 5)
+        && isValidListItem(arr, 6)
+        && isValidListItem(arr, 7)
+        && isValidListItem(arr, 8)
+        && isValidListItem(arr, 9)
+        && isValidListItem(arr, 10)
+        && isValidListItem(arr, 11)
+        && isValidListItem(arr, 12)
+        && isValidListItem(arr, 13)
+        && isValidListItem(arr, 14);
     }
 
     // --- Validation Blueprints (called on BOTH create & update) ---
