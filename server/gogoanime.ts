@@ -1,4 +1,8 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 
 /**
  * Streaming provider for gogoanime.com.by ("AnimeHub").
@@ -155,18 +159,134 @@ const PROXY_SIGN_SECRET =
   process.env.STREAM_PROXY_SECRET ||
   crypto.randomBytes(32).toString('hex');
 
-function isPrivateOrLocalHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (!h || h === 'localhost' || h === '0.0.0.0' || h === '::1' || h.endsWith('.local')) {
-    return true;
+function ipv4ToInt(ip: string): number | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  let value = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    value = (value << 8) | n;
   }
-  if (/^(127\.|10\.|169\.254\.|192\.168\.|0\.)/.test(h)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
-  if (/^(fc|fd|fe80):/i.test(h)) return true;
+  return value >>> 0;
+}
+
+function isBlockedIpv4(ip: string): boolean {
+  const v = ipv4ToInt(ip);
+  if (v === null) return true;
+  const o1 = (v >>> 24) & 0xff;
+  const o2 = (v >>> 16) & 0xff;
+  const o3 = (v >>> 8) & 0xff;
+
+  if (o1 === 0) return true; // 0.0.0.0/8
+  if (o1 === 10) return true; // 10.0.0.0/8
+  if (o1 === 100 && o2 >= 64 && o2 <= 127) return true; // 100.64.0.0/10 (CGNAT)
+  if (o1 === 127) return true; // 127.0.0.0/8 (loopback)
+  if (o1 === 169 && o2 === 254) return true; // 169.254.0.0/16 (link-local / metadata)
+  if (o1 === 172 && o2 >= 16 && o2 <= 31) return true; // 172.16.0.0/12
+  if (o1 === 192 && o2 === 0 && o3 === 0) return true; // 192.0.0.0/24
+  if (o1 === 192 && o2 === 0 && o3 === 2) return true; // 192.0.2.0/24
+  if (o1 === 192 && o2 === 168) return true; // 192.168.0.0/16
+  if (o1 === 198 && (o2 === 18 || o2 === 19)) return true; // 198.18.0.0/15
+  if (o1 === 198 && o2 === 51 && o3 === 100) return true; // 198.51.100.0/24
+  if (o1 === 203 && o2 === 0 && o3 === 113) return true; // 203.0.113.0/24
+  if (o1 >= 224) return true; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
   return false;
 }
 
-function isSafeExternalUrl(rawUrl: string): boolean {
+function expandIpv6(ip: string): number[] | null {
+  const clean = ip.toLowerCase().replace(/%.*$/, '');
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.includes('.')) {
+        const v4 = ipv4ToInt(tok);
+        if (v4 === null || i !== tokens.length - 1) return null;
+        out.push((v4 >>> 16) & 0xffff, v4 & 0xffff);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  const left = parseSide(halves[0]);
+  if (!left) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+
+  const right = parseSide(halves[1]);
+  if (!right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isBlockedIpv6(ip: string): boolean {
+  const groups = expandIpv6(ip);
+  if (!groups) return true;
+
+  // :: unspecified
+  if (groups.every((g) => g === 0)) return true;
+  // ::1 loopback
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true;
+
+  // IPv4-mapped IPv6 ::ffff:a.b.c.d (also catches ::ffff:0:a.b.c.d and hex form)
+  const isV4Mapped =
+    groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff;
+  const isV4Translated =
+    groups.slice(0, 4).every((g) => g === 0) && groups[4] === 0xffff && groups[5] === 0;
+  if (isV4Mapped || isV4Translated) {
+    const g6 = groups[6];
+    const g7 = groups[7];
+    const mappedV4 = `${(g6 >>> 8) & 0xff}.${g6 & 0xff}.${(g7 >>> 8) & 0xff}.${g7 & 0xff}`;
+    return isBlockedIpv4(mappedV4);
+  }
+
+  const first = groups[0];
+  // fc00::/7 Unique Local (private)
+  if ((first & 0xfe00) === 0xfc00) return true;
+  // fe80::/10 Link-Local
+  if ((first & 0xffc0) === 0xfe80) return true;
+  // ff00::/8 Multicast
+  if ((first & 0xff00) === 0xff00) return true;
+
+  return false;
+}
+
+export function isBlockedIp(ip: string): boolean {
+  const clean = ip.trim().replace(/^\[|\]$/g, '');
+  const version = net.isIP(clean);
+  if (version === 4) return isBlockedIpv4(clean);
+  if (version === 6) return isBlockedIpv6(clean);
+  return true;
+}
+
+export function isPrivateOrLocalHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    !h ||
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal')
+  ) {
+    return true;
+  }
+  if (net.isIP(h) !== 0) {
+    return isBlockedIp(h);
+  }
+  return false;
+}
+
+export function isSafeExternalUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
@@ -174,6 +294,151 @@ function isSafeExternalUrl(rawUrl: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Custom DNS lookup invoked by node:http/https right at TCP connect time so
+ * DNS rebinding cannot bypass the private/local IP blocklist.
+ */
+function safeDnsLookup(
+  hostname: string,
+  options: dns.LookupOptions,
+  callback: (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void
+): void {
+  const wantAll = Boolean(options.all);
+  dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) {
+      callback(err, '');
+      return;
+    }
+    if (!Array.isArray(addresses) || addresses.length === 0) {
+      callback(new Error(`DNS returned no addresses for ${hostname}`) as NodeJS.ErrnoException, '');
+      return;
+    }
+    for (const entry of addresses) {
+      if (isBlockedIp(entry.address)) {
+        const blockedErr = new Error(
+          `Blocked private or reserved IP address for ${hostname}`
+        ) as NodeJS.ErrnoException;
+        blockedErr.code = 'ESSRFBLOCKED';
+        callback(blockedErr, '');
+        return;
+      }
+    }
+    if (wantAll) {
+      callback(null, addresses);
+    } else {
+      callback(null, addresses[0].address, addresses[0].family);
+    }
+  });
+}
+
+const MAX_PROXY_REDIRECTS = 3;
+
+interface SafeFetchResult {
+  status: number;
+  ok: boolean;
+  finalUrl: string;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+}
+
+function requestOnceWithSafeDns(
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<SafeFetchResult> {
+  return new Promise((resolve, reject) => {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      reject(new StreamError('invalid_request', 'Invalid proxy URL', 403));
+      return;
+    }
+    if (!isSafeExternalUrl(url)) {
+      reject(new StreamError('invalid_request', 'Blocked unsafe proxy URL', 403));
+      return;
+    }
+
+    const client = parsed.protocol === 'https:' ? https : http;
+    const req = client.request(
+      parsed,
+      {
+        method: 'GET',
+        headers,
+        lookup: safeDnsLookup,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          const status = res.statusCode || 0;
+          resolve({
+            status,
+            ok: status >= 200 && status < 300,
+            finalUrl: url,
+            headers: res.headers,
+            body: Buffer.concat(chunks),
+          });
+        });
+        res.on('error', reject);
+      }
+    );
+
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`Upstream request timed out after ${timeoutMs}ms`));
+    });
+    req.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ESSRFBLOCKED') {
+        reject(new StreamError('invalid_request', 'Blocked private or reserved destination IP', 403));
+        return;
+      }
+      reject(err);
+    });
+    req.end();
+  });
+}
+
+/**
+ * Fetches a proxy URL with `redirect: 'manual'` semantics, validating every
+ * redirect hop (up to MAX_PROXY_REDIRECTS) against both the IP/DNS rules and
+ * the caller's hop validator.
+ */
+async function safeFetchWithRedirects(
+  initialUrl: string,
+  opts: {
+    headers: Record<string, string>;
+    timeoutMs: number;
+    validateHop: (hopUrl: string, isInitial: boolean) => boolean;
+  }
+): Promise<SafeFetchResult> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= MAX_PROXY_REDIRECTS; hop++) {
+    if (!isSafeExternalUrl(currentUrl)) {
+      throw new StreamError('invalid_request', 'Blocked unsafe proxy URL', 403);
+    }
+    if (!opts.validateHop(currentUrl, hop === 0)) {
+      throw new StreamError('invalid_request', 'Proxy URL is not in the allowlist', 403);
+    }
+    const res = await requestOnceWithSafeDns(currentUrl, opts.headers, opts.timeoutMs);
+    if (res.status >= 300 && res.status < 400 && res.headers.location) {
+      if (hop >= MAX_PROXY_REDIRECTS) {
+        throw new StreamError('upstream_error', 'Too many redirects from upstream', 502);
+      }
+      const nextLocation = Array.isArray(res.headers.location)
+        ? res.headers.location[0]
+        : res.headers.location;
+      try {
+        currentUrl = new URL(nextLocation, currentUrl).toString();
+      } catch {
+        throw new StreamError('invalid_request', 'Invalid redirect URL from upstream', 403);
+      }
+      continue;
+    }
+    return res;
+  }
+  throw new StreamError('upstream_error', 'Too many redirects from upstream', 502);
 }
 
 function computeProxySignature(url: string, exp: number): string {
@@ -1337,14 +1602,35 @@ export async function fetchSubtitle(
   if (!isSafeExternalUrl(url)) {
     throw new StreamError('invalid_request', 'Blocked unsafe subtitle URL', 403);
   }
-  if (!isAllowedSubtitleUrl(url) && !verifyProxySignature(url, exp, sig)) {
+  const initialHost = new URL(url).hostname.toLowerCase();
+  const initialOk = isAllowedSubtitleUrl(url) || verifyProxySignature(url, exp, sig);
+  if (!initialOk) {
     throw new StreamError('invalid_request', 'Subtitle URL is not recognized or has expired', 403);
   }
-  const res = await httpGet(url, { referer: `${MEGAPLAY_BASE}/`, headers: { Accept: '*/*' } });
+  const res = await safeFetchWithRedirects(url, {
+    timeoutMs: 12000,
+    headers: {
+      'User-Agent': UA,
+      Referer: `${MEGAPLAY_BASE}/`,
+      Accept: '*/*',
+    },
+    validateHop: (hopUrl, isInitial) => {
+      if (isInitial) return true;
+      try {
+        const parsed = new URL(hopUrl);
+        return (
+          parsed.protocol === 'https:' &&
+          (parsed.hostname.toLowerCase() === initialHost || isAllowedSubtitleUrl(hopUrl))
+        );
+      } catch {
+        return false;
+      }
+    },
+  });
   if (!res.ok) {
     throw new StreamError('upstream_error', `Subtitle fetch failed (${res.status})`, 502);
   }
-  return { body: res.text, contentType: 'text/vtt; charset=utf-8' };
+  return { body: res.body.toString('utf8'), contentType: 'text/vtt; charset=utf-8' };
 }
 
 // ---------------------------------------------------------------------------
@@ -1422,31 +1708,40 @@ interface RawStreamAsset {
   buffer: Buffer;
 }
 
-async function fetchStreamAsset(url: string, rangeHeader?: string): Promise<RawStreamAsset> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 25000);
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent': UA,
-        Referer: `${MEGAPLAY_BASE}/`,
-        Accept: '*/*',
-        ...(rangeHeader ? { Range: rangeHeader } : {}),
-      },
-    });
-    const buffer = Buffer.from(await res.arrayBuffer());
-    return {
-      status: res.status,
-      ok: res.ok,
-      contentRange: res.headers.get('content-range'),
-      buffer,
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
+async function fetchStreamAsset(
+  url: string,
+  initialHost: string,
+  rangeHeader?: string
+): Promise<RawStreamAsset> {
+  const res = await safeFetchWithRedirects(url, {
+    timeoutMs: 25000,
+    headers: {
+      'User-Agent': UA,
+      Referer: `${MEGAPLAY_BASE}/`,
+      Accept: '*/*',
+      ...(rangeHeader ? { Range: rangeHeader } : {}),
+    },
+    validateHop: (hopUrl, isInitial) => {
+      if (isInitial) return true;
+      try {
+        const parsed = new URL(hopUrl);
+        const hopHost = parsed.hostname.toLowerCase();
+        return (
+          parsed.protocol === 'https:' &&
+          (hopHost === initialHost || streamHostAllowList.has(hopHost))
+        );
+      } catch {
+        return false;
+      }
+    },
+  });
+  const rangeVal = res.headers['content-range'];
+  return {
+    status: res.status,
+    ok: res.ok,
+    contentRange: Array.isArray(rangeVal) ? rangeVal[0] || null : rangeVal || null,
+    buffer: res.body,
+  };
 }
 
 export async function proxyHlsAsset(
@@ -1461,13 +1756,14 @@ export async function proxyHlsAsset(
   if (!isAllowedStreamUrl(url) && !verifyProxySignature(url, exp, sig)) {
     throw new StreamError('invalid_request', 'Stream URL is not recognized or has expired', 403);
   }
+  const initialHost = new URL(url).hostname.toLowerCase();
   try {
-    let upstream = await fetchStreamAsset(url, rangeHeader);
+    let upstream = await fetchStreamAsset(url, initialHost, rangeHeader);
     if (upstream.status === 403) {
       // If the CDN starts enforcing signed URLs, retry once with a freshly signed token.
       const signedUrl = withCdnToken(url);
       if (signedUrl !== url) {
-        upstream = await fetchStreamAsset(signedUrl, rangeHeader);
+        upstream = await fetchStreamAsset(signedUrl, initialHost, rangeHeader);
       }
     }
     if (!upstream.ok) {
@@ -1511,4 +1807,8 @@ export const __internals = {
   stripSeasonMarkers,
   searchGogo,
   matchGogoSeries,
+  isBlockedIp,
+  isPrivateOrLocalHost,
+  isSafeExternalUrl,
+  safeFetchWithRedirects,
 };
