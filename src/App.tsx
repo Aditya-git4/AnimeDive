@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -72,10 +72,17 @@ import { AnimeDetailSheet } from './components/AnimeDetailSheet';
 import { SearchOverlay } from './components/SearchOverlay';
 import { SignInMascotReminder } from './components/SignInMascotReminder';
 import { HomeView } from './views/HomeView';
-import { DiscoverView } from './views/DiscoverView';
-import { ScheduleView } from './views/ScheduleView';
 import { HistoryView } from './views/HistoryView';
-import { WatchView } from './views/WatchView';
+
+const DiscoverView = lazy(() =>
+  import('./views/DiscoverView').then((m) => ({ default: m.DiscoverView }))
+);
+const ScheduleView = lazy(() =>
+  import('./views/ScheduleView').then((m) => ({ default: m.ScheduleView }))
+);
+const WatchView = lazy(() =>
+  import('./views/WatchView').then((m) => ({ default: m.WatchView }))
+);
 
 interface ParsedRoute {
   view: AppView;
@@ -846,22 +853,38 @@ export default function App() {
               )}
 
               {activeView === 'discover' && (
-                <DiscoverView
-                  history={userData.history}
-                  watchlist={userData.watchlist}
-                  onSelectAnime={setSelectedAnime}
-                  onPlayAnime={handlePlayAnime}
-                  onToggleSave={handleToggleSave}
-                />
+                <Suspense
+                  fallback={
+                    <div className="flex min-h-[40vh] items-center justify-center">
+                      <div className="h-9 w-9 animate-spin rounded-full border-2 border-black/15 border-t-[#FF5A5F] dark:border-white/20" />
+                    </div>
+                  }
+                >
+                  <DiscoverView
+                    history={userData.history}
+                    watchlist={userData.watchlist}
+                    onSelectAnime={setSelectedAnime}
+                    onPlayAnime={handlePlayAnime}
+                    onToggleSave={handleToggleSave}
+                  />
+                </Suspense>
               )}
 
               {activeView === 'schedule' && (
-                <ScheduleView
-                  schedule={schedule}
-                  loading={scheduleLoading}
-                  onSelectAnime={setSelectedAnime}
-                  onPlayAnime={handlePlayAnime}
-                />
+                <Suspense
+                  fallback={
+                    <div className="flex min-h-[40vh] items-center justify-center">
+                      <div className="h-9 w-9 animate-spin rounded-full border-2 border-black/15 border-t-[#FF5A5F] dark:border-white/20" />
+                    </div>
+                  }
+                >
+                  <ScheduleView
+                    schedule={schedule}
+                    loading={scheduleLoading}
+                    onSelectAnime={setSelectedAnime}
+                    onPlayAnime={handlePlayAnime}
+                  />
+                </Suspense>
               )}
 
               {activeView === 'history' && (
@@ -882,33 +905,41 @@ export default function App() {
               )}
 
               {activeView === 'watch' && (
-                <WatchView
-                  media={watchMedia}
-                  episode={watchEpisode}
-                  loading={watchLoading}
-                  historyEntry={currentWatchHistory}
-                  customSource={currentCustomSource || activeStreamSource}
-                  subtitles={currentCustomSource || !streamContextMatches ? [] : streamSubtitles}
-                  intro={currentCustomSource || !streamContextMatches ? null : streamIntro}
-                  streamLoading={
-                    streamLoading && !currentCustomSource && !activeStreamSource && !activeStreamError
+                <Suspense
+                  fallback={
+                    <div className="flex min-h-[50vh] items-center justify-center">
+                      <div className="h-10 w-10 animate-spin rounded-full border-2 border-black/15 border-t-[#FF5A5F] dark:border-white/20" />
+                    </div>
                   }
-                  streamError={activeStreamError}
-                  streamSeries={activeStreamSeries}
-                  audio={watchAudio}
-                  server={watchServer}
-                  serverSwitching={streamSwitching}
-                  isSaved={watchMedia ? userData.watchlist.includes(watchMedia.id) : false}
-                  onBack={() => navigate(prevView)}
-                  onEpisodeChange={setWatchEpisode}
-                  onAudioChange={setWatchAudio}
-                  onServerChange={handleServerChange}
-                  onRetryStream={() => setStreamReloadNonce((n) => n + 1)}
-                  onProgress={handleProgress}
-                  onToggleSave={handleToggleSave}
-                  onSelectAnime={setSelectedAnime}
-                  onPlayAnime={handlePlayAnime}
-                />
+                >
+                  <WatchView
+                    media={watchMedia}
+                    episode={watchEpisode}
+                    loading={watchLoading}
+                    historyEntry={currentWatchHistory}
+                    customSource={currentCustomSource || activeStreamSource}
+                    subtitles={currentCustomSource || !streamContextMatches ? [] : streamSubtitles}
+                    intro={currentCustomSource || !streamContextMatches ? null : streamIntro}
+                    streamLoading={
+                      streamLoading && !currentCustomSource && !activeStreamSource && !activeStreamError
+                    }
+                    streamError={activeStreamError}
+                    streamSeries={activeStreamSeries}
+                    audio={watchAudio}
+                    server={watchServer}
+                    serverSwitching={streamSwitching}
+                    isSaved={watchMedia ? userData.watchlist.includes(watchMedia.id) : false}
+                    onBack={() => navigate(prevView)}
+                    onEpisodeChange={setWatchEpisode}
+                    onAudioChange={setWatchAudio}
+                    onServerChange={handleServerChange}
+                    onRetryStream={() => setStreamReloadNonce((n) => n + 1)}
+                    onProgress={handleProgress}
+                    onToggleSave={handleToggleSave}
+                    onSelectAnime={setSelectedAnime}
+                    onPlayAnime={handlePlayAnime}
+                  />
+                </Suspense>
               )}
             </motion.div>
           </AnimatePresence>

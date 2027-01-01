@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Captions,
@@ -243,60 +243,65 @@ export function CustomPlayer({
       hlsRef.current = null;
     }
 
+    let cancelled = false;
     if (kind === 'hls') {
-      if (Hls.isSupported()) {
-        const hls = new Hls({
-          enableWorker: true,
-          lowLatencyMode: false,
-          manifestLoadingTimeOut: 20000,
-          manifestLoadingMaxRetry: 2,
-          fragLoadingMaxRetry: 3,
-        });
-        hlsRef.current = hls;
-        hls.loadSource(source.url);
-        hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, (_e, data) => {
-          setIsBuffering(false);
-          const levels = data.levels.map((lvl, idx) => ({
-            index: idx,
-            label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
-          }));
-          setQualityLevels(levels);
-        });
-        hls.on(Hls.Events.ERROR, (_e, data) => {
-          if (!data.fatal) return;
-          // Transient network hiccup: try reloading the stream once before surfacing an error.
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hlsNetworkRetriedRef.current) {
-            hlsNetworkRetriedRef.current = true;
-            try {
-              hls.startLoad();
-              return;
-            } catch {
-              // fall through to the error state
+      void import('hls.js').then(({ default: HlsLib }) => {
+        if (cancelled) return;
+        if (HlsLib.isSupported()) {
+          const hls = new HlsLib({
+            enableWorker: true,
+            lowLatencyMode: false,
+            manifestLoadingTimeOut: 20000,
+            manifestLoadingMaxRetry: 2,
+            fragLoadingMaxRetry: 3,
+          });
+          hlsRef.current = hls;
+          hls.loadSource(source.url);
+          hls.attachMedia(video);
+          hls.on(HlsLib.Events.MANIFEST_PARSED, (_e, data) => {
+            setIsBuffering(false);
+            const levels = data.levels.map((lvl, idx) => ({
+              index: idx,
+              label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
+            }));
+            setQualityLevels(levels);
+          });
+          hls.on(HlsLib.Events.ERROR, (_e, data) => {
+            if (!data.fatal) return;
+            // Transient network hiccup: try reloading the stream once before surfacing an error.
+            if (data.type === HlsLib.ErrorTypes.NETWORK_ERROR && !hlsNetworkRetriedRef.current) {
+              hlsNetworkRetriedRef.current = true;
+              try {
+                hls.startLoad();
+                return;
+              } catch {
+                // fall through to the error state
+              }
             }
-          }
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !hlsMediaRecoveredRef.current) {
-            hlsMediaRecoveredRef.current = true;
-            try {
-              hls.recoverMediaError();
-              return;
-            } catch {
-              // fall through to the error state
+            if (data.type === HlsLib.ErrorTypes.MEDIA_ERROR && !hlsMediaRecoveredRef.current) {
+              hlsMediaRecoveredRef.current = true;
+              try {
+                hls.recoverMediaError();
+                return;
+              } catch {
+                // fall through to the error state
+              }
             }
-          }
-          setIsBuffering(false);
-          setErrorMsg('Unable to load playback right now. Please try again in a moment.');
-        });
-      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = source.url;
-      } else {
-        setErrorMsg('HLS playback is not supported in this browser.');
-      }
+            setIsBuffering(false);
+            setErrorMsg('Unable to load playback right now. Please try again in a moment.');
+          });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = source.url;
+        } else {
+          setErrorMsg('HLS playback is not supported in this browser.');
+        }
+      });
     } else {
       video.src = source.url;
     }
 
     return () => {
+      cancelled = true;
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
