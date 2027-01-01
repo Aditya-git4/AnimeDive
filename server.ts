@@ -151,7 +151,9 @@ function normalizeMedia(raw: Record<string, unknown>) {
 export function createApiApp() {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  // Trust ONLY the local loopback reverse proxy (Caddy on 127.0.0.1 / ::1)
+  // so spoofed X-Forwarded-For values from clients cannot bypass rate limits.
+  app.set('trust proxy', 'loopback');
   app.use(express.json({ limit: '1mb' }));
 
   // Baseline security headers
