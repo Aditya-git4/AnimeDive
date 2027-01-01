@@ -77,9 +77,42 @@ import { ScheduleView } from './views/ScheduleView';
 import { HistoryView } from './views/HistoryView';
 import { WatchView } from './views/WatchView';
 
+interface ParsedRoute {
+  view: AppView;
+  animeId?: number;
+  episode?: number;
+}
+
+function parseRoute(pathname: string): ParsedRoute {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/discover') return { view: 'discover' };
+  if (clean === '/schedule') return { view: 'schedule' };
+  if (clean === '/history') return { view: 'history' };
+  const watchMatch = clean.match(/^\/watch\/(\d+)(?:\/(\d+))?$/);
+  if (watchMatch) {
+    const animeId = Number(watchMatch[1]);
+    const episode = Math.max(1, Number(watchMatch[2] || 1));
+    if (Number.isInteger(animeId) && animeId > 0) {
+      return { view: 'watch', animeId, episode };
+    }
+  }
+  return { view: 'home' };
+}
+
+function buildRoutePath(view: AppView, animeId?: number, episode?: number): string {
+  if (view === 'discover') return '/discover';
+  if (view === 'schedule') return '/schedule';
+  if (view === 'history') return '/history';
+  if (view === 'watch' && animeId && animeId > 0) {
+    return `/watch/${animeId}/${Math.max(1, episode || 1)}`;
+  }
+  return '/';
+}
+
 export default function App() {
+  const initialRoute = useMemo(() => parseRoute(window.location.pathname), []);
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
-  const [activeView, setActiveView] = useState<AppView>('home');
+  const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
   const [prevView, setPrevView] = useState<AppView>('home');
 
   // Firebase Auth readiness gate
@@ -107,8 +140,8 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedAnime, setSelectedAnime] = useState<AnimeMedia | null>(null);
   const [watchMedia, setWatchMedia] = useState<AnimeMedia | null>(null);
-  const [watchEpisode, setWatchEpisode] = useState(1);
-  const [watchLoading, setWatchLoading] = useState(false);
+  const [watchEpisode, setWatchEpisode] = useState(initialRoute.episode || 1);
+  const [watchLoading, setWatchLoading] = useState(initialRoute.view === 'watch');
   const [toast, setToast] = useState<string | null>(null);
   const [signInPromptTrigger, setSignInPromptTrigger] = useState(0);
   const [signInPromptMsg, setSignInPromptMsg] = useState<string | null>(null);
@@ -257,11 +290,75 @@ export default function App() {
     };
   }, []);
 
+  // Restore watch view on direct load / refresh of /watch/:animeId/:episode
+  useEffect(() => {
+    if (initialRoute.view !== 'watch' || !initialRoute.animeId) return;
+    let cancelled = false;
+    setWatchLoading(true);
+    setWatchEpisode(initialRoute.episode || 1);
+    fetchAnimeDetails(initialRoute.animeId)
+      .then((detailed) => {
+        if (cancelled) return;
+        setWatchMedia(detailed);
+        setWatchLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setWatchLoading(false);
+        setActiveView('home');
+        window.history.replaceState({}, '', '/');
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep URL episode in sync when switching episodes inside the Watch view
+  useEffect(() => {
+    if (activeView !== 'watch' || !watchMedia) return;
+    const targetPath = buildRoutePath('watch', watchMedia.id, watchEpisode);
+    if (window.location.pathname !== targetPath) {
+      window.history.replaceState({}, '', targetPath);
+    }
+  }, [activeView, watchMedia, watchEpisode]);
+
+  // Support browser Back / Forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const route = parseRoute(window.location.pathname);
+      setActiveView(route.view);
+      if (route.view === 'watch' && route.animeId) {
+        const nextEp = route.episode || 1;
+        setWatchEpisode(nextEp);
+        if (watchMedia?.id !== route.animeId) {
+          setWatchLoading(true);
+          fetchAnimeDetails(route.animeId)
+            .then((detailed) => {
+              setWatchMedia(detailed);
+              setWatchLoading(false);
+            })
+            .catch(() => {
+              setWatchLoading(false);
+              setActiveView('home');
+            });
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [watchMedia?.id]);
+
   const navigate = useCallback((next: AppView) => {
     setActiveView((current) => {
       if (current !== 'watch') setPrevView(current);
       return next;
     });
+    const targetPath = buildRoutePath(next);
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -326,6 +423,10 @@ export default function App() {
       setWatchEpisode(episode);
       setWatchMedia(media);
       setWatchLoading(true);
+      const targetPath = buildRoutePath('watch', media.id, episode);
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
       const historyEntry = userData.history.find((h) => h.animeId === media.id);
       setWatchAudio(historyEntry?.audio === 'dub' ? 'dub' : 'sub');
       setStreamReloadNonce((n) => n + 1);
