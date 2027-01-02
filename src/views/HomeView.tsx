@@ -292,14 +292,42 @@ export function HomeView({
                   initial={{ scale: 1.02 }}
                   animate={{ scale: 1.09 }}
                   transition={{ duration: SLIDE_DURATION_MS / 1000 + 0.6, ease: 'linear' }}
-                  className="absolute inset-0"
+                  className="absolute inset-0 overflow-hidden"
                 >
-                  <SafeImage
-                    src={activeHero.bannerImage || HERO_BACKDROP_PATH}
-                    alt={getDisplayTitle(activeHero)}
-                    loading="eager"
-                    className="h-full w-full"
-                  />
+                  {activeHero.bannerImage ? (
+                    <SafeImage
+                      src={activeHero.bannerImage}
+                      alt={getDisplayTitle(activeHero)}
+                      loading="eager"
+                      className="h-full w-full"
+                    />
+                  ) : (activeHero.coverImage.extraLarge || activeHero.coverImage.large) ? (
+                    <div className="relative h-full w-full bg-[#0A0B0F]">
+                      {/* Ambient blurred fill from the real anime poster */}
+                      <SafeImage
+                        src={activeHero.coverImage.extraLarge || activeHero.coverImage.large}
+                        alt=""
+                        loading="eager"
+                        className="h-full w-full scale-110 opacity-65 blur-2xl"
+                      />
+                      {/* Sharp real anime poster framed on the right (full on mobile) */}
+                      <div className="absolute inset-y-0 right-0 flex w-full items-center justify-end md:w-[58%] lg:w-[46%]">
+                        <SafeImage
+                          src={activeHero.coverImage.extraLarge || activeHero.coverImage.large}
+                          alt={getDisplayTitle(activeHero)}
+                          loading="eager"
+                          className="h-full w-full object-cover object-top opacity-90 [mask-image:linear-gradient(to_left,black_55%,transparent_100%)]"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <SafeImage
+                      src={HERO_BACKDROP_PATH}
+                      alt={getDisplayTitle(activeHero)}
+                      loading="eager"
+                      className="h-full w-full"
+                    />
+                  )}
                 </motion.div>
 
                 {/* Layered Netflix/Crunchyroll contrast scrims + seamless canvas blend */}

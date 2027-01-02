@@ -32,6 +32,7 @@ interface AccountSheetProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   onGoogleSignIn: () => void;
+  onGoogleRedirectSignIn?: () => void;
   onGoogleSignOut: () => void;
   onSwitchAccount: (profile: UserProfile) => void;
   onCreateAccount: (name: string, interests: string[]) => void;
@@ -53,6 +54,7 @@ export function AccountSheet({
   theme,
   onToggleTheme,
   onGoogleSignIn,
+  onGoogleRedirectSignIn,
   onGoogleSignOut,
   onSwitchAccount,
   onCreateAccount,
@@ -324,9 +326,31 @@ export function AccountSheet({
                   )}
 
                   {authError && (
-                    <p className="text-xs font-medium text-[#D93841] dark:text-[#FF7074]">
-                      {authError}
-                    </p>
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium text-[#D93841] dark:text-[#FF7074]">
+                        {authError}
+                      </p>
+                      {!isCloudSignedIn && onGoogleRedirectSignIn && (
+                        <button
+                          type="button"
+                          onClick={onGoogleRedirectSignIn}
+                          disabled={authBusy}
+                          className="text-xs font-semibold text-[#FF5A5F] underline underline-offset-2 hover:opacity-80 disabled:opacity-60"
+                        >
+                          Try redirect sign-in instead
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {!isCloudSignedIn && !authError && onGoogleRedirectSignIn && (
+                    <button
+                      type="button"
+                      onClick={onGoogleRedirectSignIn}
+                      disabled={authBusy}
+                      className="block w-full text-center text-[11px] font-medium text-[#525B70] transition-colors hover:text-[#0E1117] disabled:opacity-60 dark:text-[#9AA3B5] dark:hover:text-white"
+                    >
+                      Popup blocked by adblocker? Use redirect sign-in
+                    </button>
                   )}
                 </div>
 

@@ -194,11 +194,14 @@ export function createApiApp() {
   app.use(express.json({ limit: '1mb' }));
 
   // Baseline security headers
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
+    const isAuthProxy = req.path.startsWith('/__/auth') || req.path.startsWith('/__/firebase');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-Frame-Options', isAuthProxy ? 'SAMEORIGIN' : 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    // Allow OAuth popups (Google Sign-In) to communicate back to window.opener
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     if (process.env.NODE_ENV === 'production') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
@@ -213,7 +216,7 @@ export function createApiApp() {
         "media-src 'self' https: blob:",
         "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://graphql.anilist.co https:",
         "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://www.youtube.com https:",
-        "frame-ancestors 'none'",
+        isAuthProxy ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
         "base-uri 'self'",
         "object-src 'none'",
       ].join('; ')
@@ -1027,6 +1030,68 @@ export function createApiApp() {
       return (res?.items || []) as unknown as SeoAnimeItem[];
     },
   };
+
+  // Same-origin Firebase Auth proxy (/__/auth/* and /__/firebase/*)
+  // Avoids third-party cookie/storage blocking by adblockers and privacy shields
+  // once https://animetype.linkpc.net/__/auth/handler is registered in Google Cloud Console.
+  const FIREBASE_AUTH_ORIGIN = 'https://triple-oasis-x3zd3.firebaseapp.com';
+  app.use(
+    ['/__/auth', '/__/firebase'],
+    makeRateLimiter('fb-auth-proxy', 120, 60 * 1000),
+    async (req, res) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
+        res.status(405).send('Method Not Allowed');
+        return;
+      }
+      const upstreamUrl = new URL(req.originalUrl, FIREBASE_AUTH_ORIGIN);
+      // Guarantee fixed upstream origin (prevent path-based host overrides)
+      if (upstreamUrl.origin !== FIREBASE_AUTH_ORIGIN) {
+        res.status(400).send('Invalid auth path');
+        return;
+      }
+      const forwardHeaders: Record<string, string> = {};
+      for (const h of ['accept', 'accept-language', 'content-type', 'cookie', 'user-agent', 'origin', 'referer', 'x-requested-with']) {
+        const val = req.headers[h];
+        if (typeof val === 'string') {
+          forwardHeaders[h] = val;
+        }
+      }
+      try {
+        const body =
+          req.method === 'POST'
+            ? typeof req.body === 'string'
+              ? req.body
+              : JSON.stringify(req.body ?? {})
+            : undefined;
+        const upstreamRes = await fetch(upstreamUrl.toString(), {
+          method: req.method,
+          headers: forwardHeaders,
+          body,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(10000),
+        });
+        res.status(upstreamRes.status);
+        for (const h of ['content-type', 'cache-control', 'location', 'vary']) {
+          const val = upstreamRes.headers.get(h);
+          if (val) res.setHeader(h, val);
+        }
+        const getSetCookie = (upstreamRes.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie;
+        const cookies = typeof getSetCookie === 'function' ? getSetCookie.call(upstreamRes.headers) : [];
+        if (cookies.length > 0) {
+          res.setHeader('set-cookie', cookies);
+        }
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        const buf = Buffer.from(await upstreamRes.arrayBuffer());
+        res.end(buf);
+      } catch (err) {
+        console.error('[fb-auth-proxy] upstream error:', err instanceof Error ? err.message : err);
+        res.status(502).send('Auth proxy unavailable');
+      }
+    }
+  );
 
   registerSeoRoutes(app, path.resolve(__dirname, 'dist'), seoProvider);
 

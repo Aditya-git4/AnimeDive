@@ -7,6 +7,7 @@ import { fetchAnimeDetails } from '../services/animeApi';
 import { fetchStreamSeries, type StreamEpisode } from '../services/streamApi';
 import { formatCountdown, formatTimecode } from '../services/storage';
 import { SafeImage } from './SafeImage';
+import { useBodyScrollLock } from '../services/useBodyScrollLock';
 
 interface AnimeDetailSheetProps {
   media: AnimeMedia | null;
@@ -28,6 +29,7 @@ export function AnimeDetailSheet({
   historyEntry,
 }: AnimeDetailSheetProps) {
   const isHindi = siteMode === 'hi';
+  useBodyScrollLock(Boolean(media));
   const [hydrated, setHydrated] = useState<AnimeMedia | null>(null);
   const [hydrating, setHydrating] = useState(false);
   const [hindiEpisodes, setHindiEpisodes] = useState<StreamEpisode[]>([]);
@@ -152,13 +154,13 @@ export function AnimeDetailSheet({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 36, scale: 0.97 }}
             transition={{ type: 'spring', stiffness: 410, damping: 32 }}
-            className="glass-strong relative z-10 max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl shadow-2xl sm:rounded-3xl"
+            className="glass-strong relative z-10 max-h-[90dvh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-t-3xl shadow-2xl sm:rounded-3xl lg:max-w-5xl"
             role="dialog"
             aria-modal="true"
             aria-label={getDisplayTitle(activeMedia)}
           >
             {/* Banner Header */}
-            <div className="relative h-52 w-full sm:h-64">
+            <div className="relative h-52 w-full sm:h-60 lg:h-64">
               <SafeImage
                 src={activeMedia.bannerImage || activeMedia.coverImage.extraLarge}
                 alt={getDisplayTitle(activeMedia)}
@@ -206,150 +208,155 @@ export function AnimeDetailSheet({
               </div>
             </div>
 
-            <div className="space-y-6 p-5 sm:p-6">
-              {/* Primary Actions */}
-              <div className="flex flex-wrap items-center gap-3">
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  type="button"
-                  onClick={() => onWatch(activeMedia, historyEntry?.episode || 1)}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#FF5A5F] px-6 py-2.5 text-sm font-semibold text-white shadow-md shadow-[#FF5A5F]/25 transition-colors hover:bg-[#FF7074]"
-                >
-                  <Play className="h-4 w-4" fill="currentColor" />
-                  {historyEntry
-                    ? `Resume Ep ${historyEntry.episode} (${formatTimecode(historyEntry.currentTime)})`
-                    : isHindi
-                    ? 'Watch in Hindi'
-                    : 'Watch Episode 1'}
-                </motion.button>
+            <div className="p-5 sm:p-6 lg:p-7">
+              <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:items-start lg:gap-8">
+                {/* LEFT: Actions, metadata & synopsis */}
+                <div className="space-y-5">
+                  {/* Primary Actions */}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <motion.button
+                      whileTap={{ scale: 0.96 }}
+                      type="button"
+                      onClick={() => onWatch(activeMedia, historyEntry?.episode || 1)}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#FF5A5F] px-6 py-2.5 text-sm font-semibold text-white shadow-md shadow-[#FF5A5F]/25 transition-colors hover:bg-[#FF7074]"
+                    >
+                      <Play className="h-4 w-4" fill="currentColor" />
+                      {historyEntry
+                        ? `Resume Ep ${historyEntry.episode} (${formatTimecode(historyEntry.currentTime)})`
+                        : isHindi
+                        ? 'Watch in Hindi'
+                        : 'Watch Episode 1'}
+                    </motion.button>
 
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  type="button"
-                  onClick={() => onToggleSave(activeMedia)}
-                  className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-colors ${
-                    isSaved
-                      ? 'bg-[#0E1117] text-white dark:bg-white dark:text-[#0E1117]'
-                      : 'bg-black/[0.06] text-[#0E1117] hover:bg-black/[0.1] dark:bg-white/10 dark:text-white dark:hover:bg-white/15'
-                  }`}
-                >
-                  <Bookmark className="h-4 w-4" fill={isSaved ? 'currentColor' : 'none'} />
-                  {isSaved ? 'Saved' : 'Watchlist'}
-                </motion.button>
-              </div>
-
-              {/* Clean unboxed details */}
-              <div className="space-y-3">
-                <p className="text-xs font-medium text-[#525B70] dark:text-[#9AA3B5]">
-                  {activeMedia.genres.join(' · ')}
-                  {activeMedia.nextAiringEpisode && (
-                    <>
-                      {' · '}
-                      <span className="font-semibold text-[#D93841] dark:text-[#FF7074] tabular-nums">
-                        Ep {activeMedia.nextAiringEpisode.episode} in{' '}
-                        {formatCountdown(activeMedia.nextAiringEpisode.airingAt)}
-                      </span>
-                    </>
-                  )}
-                </p>
-                {hydrating && !activeMedia.description ? (
-                  <div className="max-w-prose space-y-2" aria-label="Loading synopsis">
-                    <div className="skeleton-shimmer h-3.5 w-full rounded" />
-                    <div className="skeleton-shimmer h-3.5 w-11/12 rounded" />
-                    <div className="skeleton-shimmer h-3.5 w-3/4 rounded" />
+                    <motion.button
+                      whileTap={{ scale: 0.96 }}
+                      type="button"
+                      onClick={() => onToggleSave(activeMedia)}
+                      className={`inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-colors ${
+                        isSaved
+                          ? 'bg-[#0E1117] text-white dark:bg-white dark:text-[#0E1117]'
+                          : 'bg-black/[0.06] text-[#0E1117] hover:bg-black/[0.1] dark:bg-white/10 dark:text-white dark:hover:bg-white/15'
+                      }`}
+                    >
+                      <Bookmark className="h-4 w-4" fill={isSaved ? 'currentColor' : 'none'} />
+                      {isSaved ? 'Saved' : 'Watchlist'}
+                    </motion.button>
                   </div>
-                ) : activeMedia.description?.trim() ? (
-                  <p className="max-w-prose text-sm leading-relaxed text-[#0E1117]/90 dark:text-[#E2E6F0]/90">
-                    {stripHtml(activeMedia.description)}
+
+                  {/* Clean unboxed details */}
+                  <div className="space-y-3">
+                    <p className="text-xs font-medium text-[#525B70] dark:text-[#9AA3B5]">
+                      {activeMedia.genres.join(' · ')}
+                      {activeMedia.nextAiringEpisode && (
+                        <>
+                          {' · '}
+                          <span className="font-semibold text-[#D93841] dark:text-[#FF7074] tabular-nums">
+                            Ep {activeMedia.nextAiringEpisode.episode} in{' '}
+                            {formatCountdown(activeMedia.nextAiringEpisode.airingAt)}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                    {hydrating && !activeMedia.description ? (
+                      <div className="max-w-prose space-y-2" aria-label="Loading synopsis">
+                        <div className="skeleton-shimmer h-3.5 w-full rounded" />
+                        <div className="skeleton-shimmer h-3.5 w-11/12 rounded" />
+                        <div className="skeleton-shimmer h-3.5 w-3/4 rounded" />
+                      </div>
+                    ) : activeMedia.description?.trim() ? (
+                      <p className="max-w-prose text-sm leading-relaxed text-[#0E1117]/90 dark:text-[#E2E6F0]/90">
+                        {stripHtml(activeMedia.description)}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* RIGHT: Quick Episode Picker */}
+                <div className="lg:border-l lg:border-black/[0.08] lg:pl-7 dark:lg:border-white/[0.09]">
+                  <p className="mb-3 font-display text-sm font-semibold text-[#0E1117] dark:text-white">
+                    {hydrating && !activeMedia.episodes
+                      ? isHindi
+                        ? 'Episodes in Hindi Dub…'
+                        : 'Loading episodes…'
+                      : isHindi
+                      ? hasSeasonTabs
+                        ? `Episodes in Hindi Dub (${availableSeasons.length} seasons · ${hindiEpisodes.length})`
+                        : `Episodes in Hindi Dub (${episodeCount})`
+                      : `Episodes (${episodeCount})`}
                   </p>
-                ) : null}
-              </div>
 
-              {/* Quick Episode Picker */}
-              <div>
-                <p className="mb-3 font-display text-sm font-semibold text-[#0E1117] dark:text-white">
-                  {hydrating && !activeMedia.episodes
-                    ? isHindi
-                      ? 'Episodes in Hindi Dub…'
-                      : 'Loading episodes…'
-                    : isHindi
-                    ? hasSeasonTabs
-                      ? `Episodes in Hindi Dub (${availableSeasons.length} seasons · ${hindiEpisodes.length})`
-                      : `Episodes in Hindi Dub (${episodeCount})`
-                    : `Episodes (${episodeCount})`}
-                </p>
-
-                {hasSeasonTabs && (
-                  <div
-                    role="tablist"
-                    aria-label="Seasons"
-                    className="no-scrollbar mb-3 flex gap-1.5 overflow-x-auto pb-1"
-                  >
-                    {availableSeasons.map((s) => {
-                      const selected = s === activeSeason;
-                      const count = hindiEpisodes.filter((ep) => ep.season === s).length;
-                      return (
-                        <button
-                          key={s}
-                          role="tab"
-                          aria-selected={selected}
-                          type="button"
-                          onClick={() => setSelectedSeason(s)}
-                          className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors active:scale-95 ${
-                            selected
-                              ? 'bg-[#FF5A5F] text-white'
-                              : 'bg-black/[0.06] text-[#525B70] hover:bg-black/[0.1] hover:text-[#0E1117] dark:bg-white/[0.08] dark:text-[#9AA3B5] dark:hover:bg-white/[0.14] dark:hover:text-white'
-                          }`}
-                        >
-                          Season {s} <span className="opacity-75 tabular-nums">({count})</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="no-scrollbar grid max-h-[300px] grid-cols-4 gap-2 overflow-y-auto pr-1 sm:grid-cols-6">
-                  {hydrating && !activeMedia.episodes
-                    ? Array.from({ length: 12 }).map((_, idx) => (
-                        <div key={idx} className="skeleton-shimmer h-[40px] rounded-xl" />
-                      ))
-                    : hasSeasonTabs
-                    ? visibleHindiEpisodes.map((ep) => {
-                        const isCurrent = historyEntry?.episode === ep.number;
+                  {hasSeasonTabs && (
+                    <div
+                      role="tablist"
+                      aria-label="Seasons"
+                      className="no-scrollbar mb-3 flex gap-1.5 overflow-x-auto pb-1"
+                    >
+                      {availableSeasons.map((s) => {
+                        const selected = s === activeSeason;
+                        const count = hindiEpisodes.filter((ep) => ep.season === s).length;
                         return (
                           <button
-                            key={ep.number}
+                            key={s}
+                            role="tab"
+                            aria-selected={selected}
                             type="button"
-                            title={`S${ep.season} E${ep.seasonEpisode || ep.number}: ${ep.title}`}
-                            onClick={() => onWatch(activeMedia, ep.number)}
-                            className={`min-h-[40px] rounded-xl text-xs font-semibold tabular-nums transition-all active:scale-95 ${
-                              isCurrent
+                            onClick={() => setSelectedSeason(s)}
+                            className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors active:scale-95 ${
+                              selected
                                 ? 'bg-[#FF5A5F] text-white'
-                                : 'bg-black/[0.05] text-[#0E1117] hover:bg-black/[0.1] dark:bg-white/[0.07] dark:text-[#E2E6F0] dark:hover:bg-white/[0.14]'
+                                : 'bg-black/[0.06] text-[#525B70] hover:bg-black/[0.1] hover:text-[#0E1117] dark:bg-white/[0.08] dark:text-[#9AA3B5] dark:hover:bg-white/[0.14] dark:hover:text-white'
                             }`}
                           >
-                            {ep.seasonEpisode || ep.number}
-                          </button>
-                        );
-                      })
-                    : Array.from({ length: episodeCount }).map((_, idx) => {
-                        const ep = idx + 1;
-                        const isCurrent = historyEntry?.episode === ep;
-                        return (
-                          <button
-                            key={ep}
-                            type="button"
-                            onClick={() => onWatch(activeMedia, ep)}
-                            className={`min-h-[40px] rounded-xl text-xs font-semibold tabular-nums transition-all active:scale-95 ${
-                              isCurrent
-                                ? 'bg-[#FF5A5F] text-white'
-                                : 'bg-black/[0.05] text-[#0E1117] hover:bg-black/[0.1] dark:bg-white/[0.07] dark:text-[#E2E6F0] dark:hover:bg-white/[0.14]'
-                            }`}
-                          >
-                            {ep}
+                            Season {s} <span className="opacity-75 tabular-nums">({count})</span>
                           </button>
                         );
                       })}
+                    </div>
+                  )}
+
+                  <div className="no-scrollbar grid max-h-[300px] grid-cols-4 gap-2 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-6 lg:max-h-[380px] lg:grid-cols-5 xl:grid-cols-6">
+                    {hydrating && !activeMedia.episodes
+                      ? Array.from({ length: 12 }).map((_, idx) => (
+                          <div key={idx} className="skeleton-shimmer h-[40px] rounded-xl" />
+                        ))
+                      : hasSeasonTabs
+                      ? visibleHindiEpisodes.map((ep) => {
+                          const isCurrent = historyEntry?.episode === ep.number;
+                          return (
+                            <button
+                              key={ep.number}
+                              type="button"
+                              title={`S${ep.season} E${ep.seasonEpisode || ep.number}: ${ep.title}`}
+                              onClick={() => onWatch(activeMedia, ep.number)}
+                              className={`min-h-[40px] rounded-xl text-xs font-semibold tabular-nums transition-all active:scale-95 ${
+                                isCurrent
+                                  ? 'bg-[#FF5A5F] text-white'
+                                  : 'bg-black/[0.05] text-[#0E1117] hover:bg-black/[0.1] dark:bg-white/[0.07] dark:text-[#E2E6F0] dark:hover:bg-white/[0.14]'
+                              }`}
+                            >
+                              {ep.seasonEpisode || ep.number}
+                            </button>
+                          );
+                        })
+                      : Array.from({ length: episodeCount }).map((_, idx) => {
+                          const ep = idx + 1;
+                          const isCurrent = historyEntry?.episode === ep;
+                          return (
+                            <button
+                              key={ep}
+                              type="button"
+                              onClick={() => onWatch(activeMedia, ep)}
+                              className={`min-h-[40px] rounded-xl text-xs font-semibold tabular-nums transition-all active:scale-95 ${
+                                isCurrent
+                                  ? 'bg-[#FF5A5F] text-white'
+                                  : 'bg-black/[0.05] text-[#0E1117] hover:bg-black/[0.1] dark:bg-white/[0.07] dark:text-[#E2E6F0] dark:hover:bg-white/[0.14]'
+                              }`}
+                            >
+                              {ep}
+                            </button>
+                          );
+                        })}
+                  </div>
                 </div>
               </div>
             </div>

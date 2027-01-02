@@ -301,9 +301,13 @@ export function injectSeoIntoHtml(template: string, meta: PageSeoMeta): string {
   html = html.replace('</head>', `    ${extraHeadParts.join('\n    ')}\n  </head>`);
 
   // Place meaningful semantic HTML inside #root for crawlers & non-JS clients.
+  // Visually hidden only while JS boots (via html.at-js .seo-ssr-boot) to prevent unstyled text flash.
   // React 19 createRoot().render() replaces #root contents cleanly on boot (zero hydration mismatch).
   if (meta.initialHtml) {
-    html = html.replace('<div id="root"></div>', `<div id="root">${meta.initialHtml}</div>`);
+    html = html.replace(
+      '<div id="root"></div>',
+      `<div id="root"><div class="seo-ssr-boot">${meta.initialHtml}</div></div>`
+    );
   }
 
   return html;

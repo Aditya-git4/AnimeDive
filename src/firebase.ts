@@ -3,7 +3,19 @@ import { GoogleAuthProvider, getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+// Set VITE_FIREBASE_AUTH_SAME_ORIGIN=true ONLY after registering
+// https://animetype.linkpc.net/__/auth/handler as an Authorized redirect URI
+// in Google Cloud Console for the OAuth 2.0 Web Client.
+const useSameOriginAuth =
+  typeof window !== 'undefined' &&
+  import.meta.env.VITE_FIREBASE_AUTH_SAME_ORIGIN === 'true' &&
+  !['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+const app = initializeApp(
+  useSameOriginAuth
+    ? { ...firebaseConfig, authDomain: window.location.host }
+    : firebaseConfig
+);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();

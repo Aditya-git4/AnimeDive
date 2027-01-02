@@ -76,7 +76,6 @@ import { HeaderNav } from './components/HeaderNav';
 import { BrandIcon } from './components/BrandIcon';
 import { AccountSheet } from './components/AccountSheet';
 import { AnimeDetailSheet } from './components/AnimeDetailSheet';
-import { SearchOverlay } from './components/SearchOverlay';
 import { SignInMascotReminder } from './components/SignInMascotReminder';
 import { HomeView } from './views/HomeView';
 import { HistoryView } from './views/HistoryView';
@@ -908,6 +907,40 @@ export default function App() {
     [user.isGuest, watchMedia, watchEpisode, authReady, firebaseUser, siteMode]
   );
 
+  const formatAuthError = (code: string, fallback: string) => {
+    switch (code) {
+      case 'auth/network-request-failed':
+        return 'Google sign-in was blocked (likely by an adblocker, Brave Shields, or firewall). Allow this site or try Redirect Sign-In below.';
+      case 'auth/internal-error':
+        return 'Your browser or an extension blocked Google sign-in. Try pausing your adblocker for this site or use Redirect Sign-In below.';
+      case 'auth/web-storage-unsupported':
+        return 'Browser storage/cookies are blocked. Enable cookies for this site or try Redirect Sign-In below.';
+      case 'auth/popup-blocked':
+        return 'Sign-in popup was blocked. Trying redirect sign-in instead...';
+      case 'auth/unauthorized-domain':
+        return 'This domain is not authorized in Firebase Authentication settings.';
+      default:
+        return fallback;
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (redirectErr) {
+      const code =
+        redirectErr && typeof redirectErr === 'object' && 'code' in redirectErr
+          ? String((redirectErr as { code: unknown }).code)
+          : '';
+      const msg =
+        redirectErr instanceof Error ? redirectErr.message : 'Unable to redirect to Google sign-in.';
+      setAuthError(formatAuthError(code, msg));
+      setAuthBusy(false);
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
     setAuthError(null);
@@ -918,19 +951,29 @@ export default function App() {
       const code =
         err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
       const msg = err instanceof Error ? err.message : 'Unable to sign in with Google.';
-      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
         try {
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr) {
+          const rCode =
+            redirectErr && typeof redirectErr === 'object' && 'code' in redirectErr
+              ? String((redirectErr as { code: unknown }).code)
+              : '';
           setAuthError(
-            redirectErr instanceof Error ? redirectErr.message : 'Unable to redirect to Google sign-in.'
+            formatAuthError(
+              rCode,
+              redirectErr instanceof Error ? redirectErr.message : 'Unable to redirect to Google sign-in.'
+            )
           );
           return;
         }
       }
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError(msg);
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request' && !msg.includes('popup-closed-by-user')) {
+        setAuthError(formatAuthError(code, msg));
       }
     } finally {
       setAuthBusy(false);
@@ -1084,7 +1127,12 @@ export default function App() {
           siteMode={siteMode}
           onToggleSiteMode={handleToggleSiteMode}
           onOpenAccount={() => setAccountOpen(true)}
+          searchOpen={searchOpen}
           onOpenSearch={() => setSearchOpen(true)}
+          onCloseSearch={() => setSearchOpen(false)}
+          onSelectAnime={setSelectedAnime}
+          onPlayAnime={handlePlayAnime}
+          onOpenDiscover={() => navigate('discover')}
         />
 
         <main
@@ -1261,15 +1309,6 @@ export default function App() {
           </div>
         </footer>
 
-        <SearchOverlay
-          open={searchOpen}
-          siteMode={siteMode}
-          onClose={() => setSearchOpen(false)}
-          onSelectAnime={setSelectedAnime}
-          onPlayAnime={handlePlayAnime}
-          onOpenDiscover={() => navigate('discover')}
-        />
-
         <AccountSheet
           key={siteMode}
           open={accountOpen}
@@ -1283,6 +1322,7 @@ export default function App() {
           theme={theme}
           onToggleTheme={handleToggleTheme}
           onGoogleSignIn={handleGoogleSignIn}
+          onGoogleRedirectSignIn={handleGoogleRedirectSignIn}
           onGoogleSignOut={handleGoogleSignOut}
           onSwitchAccount={handleSwitchAccount}
           onCreateAccount={handleCreateAccount}

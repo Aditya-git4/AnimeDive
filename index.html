@@ -44,10 +44,25 @@
           document.documentElement.classList.toggle('dark', isDark);
           document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
           var siteMode = localStorage.getItem('animetype_site_mode') === 'hi' ? 'hi' : 'en';
+          document.documentElement.classList.add('at-js');
           document.documentElement.dataset.langMode = siteMode;
         } catch (e) {}
       })();
     </script>
+    <style>
+      /* Hide pre-mount SEO fallback HTML visually while React boots (no-JS still sees it) */
+      html.at-js .seo-ssr-boot {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+    </style>
   </head>
   <body class="bg-[#F5F6FA] dark:bg-[#0A0B0F] text-[#0E1117] dark:text-[#F4F5F8] antialiased selection:bg-[#FF5A5F]/25 selection:text-[#FF5A5F]">
     <div id="root"></div>
