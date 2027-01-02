@@ -36,6 +36,8 @@ export async function searchAnime(params: {
   q?: string;
   genre?: string;
   format?: string;
+  season?: string;
+  year?: number | null;
   sort?: string;
   page?: number;
 }): Promise<{
@@ -48,6 +50,8 @@ export async function searchAnime(params: {
     if (params.q) search.set('q', params.q);
     if (params.genre && params.genre !== 'All') search.set('genre', params.genre);
     if (params.format && params.format !== 'All') search.set('format', params.format);
+    if (params.season) search.set('season', params.season);
+    if (params.year) search.set('year', String(params.year));
     if (params.sort) search.set('sort', params.sort);
     if (params.page) search.set('page', String(params.page));
 
@@ -72,6 +76,8 @@ export async function searchAnime(params: {
       if (q && !title.includes(q)) return false;
       if (genre !== 'All' && !m.genres.includes(genre)) return false;
       if (format !== 'All' && m.format !== format) return false;
+      if (params.season && m.season !== params.season) return false;
+      if (params.year && m.seasonYear !== params.year) return false;
       return true;
     });
     return { items: filtered, hasNextPage: false, source: 'fallback' };

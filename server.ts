@@ -398,14 +398,20 @@ export function createApiApp() {
     const genre = typeof req.query.genre === 'string' ? req.query.genre.trim() : '';
     const format = typeof req.query.format === 'string' ? req.query.format.trim() : '';
     const sort = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'POPULARITY_DESC';
+    const seasonRaw = typeof req.query.season === 'string' ? req.query.season.trim().toUpperCase() : '';
+    const yearRaw = req.query.year !== undefined ? Number(req.query.year) : NaN;
     const page = Math.max(1, Math.min(20, Number(req.query.page || 1)));
 
     const allowedSorts = ['POPULARITY_DESC', 'TRENDING_DESC', 'SCORE_DESC', 'START_DATE_DESC'];
     const safeSort = allowedSorts.includes(sort) ? sort : 'POPULARITY_DESC';
     const allowedFormats = ['TV', 'MOVIE', 'OVA', 'ONA', 'SPECIAL'];
     const safeFormat = allowedFormats.includes(format) ? format : undefined;
+    const allowedSeasons = ['WINTER', 'SPRING', 'SUMMER', 'FALL'];
+    const safeSeason = allowedSeasons.includes(seasonRaw) ? seasonRaw : undefined;
+    const safeYear =
+      Number.isInteger(yearRaw) && yearRaw >= 1970 && yearRaw <= 2035 ? yearRaw : undefined;
 
-    const cacheKey = `search:${q}:${genre}:${safeFormat || ''}:${safeSort}:${page}`;
+    const cacheKey = `search:${q}:${genre}:${safeFormat || ''}:${safeSeason || ''}:${safeYear || ''}:${safeSort}:${page}`;
     const cached = getCached(cacheKey);
     if (cached) {
       res.json(cached);
@@ -417,16 +423,18 @@ export function createApiApp() {
       if (q) variables.search = q;
       if (genre && genre !== 'All') variables.genre = genre;
       if (safeFormat) variables.format = safeFormat;
+      if (safeSeason) variables.season = safeSeason;
+      if (safeYear) variables.seasonYear = safeYear;
 
       const query = `
-        query SearchAnime($page: Int, $perPage: Int, $search: String, $genre: String, $format: MediaFormat, $sort: [MediaSort]) {
+        query SearchAnime($page: Int, $perPage: Int, $search: String, $genre: String, $format: MediaFormat, $season: MediaSeason, $seasonYear: Int, $sort: [MediaSort]) {
           Page(page: $page, perPage: $perPage) {
             pageInfo {
               total
               hasNextPage
               currentPage
             }
-            media(type: ANIME, search: $search, genre: $genre, format: $format, sort: $sort, isAdult: false) {
+            media(type: ANIME, search: $search, genre: $genre, format: $format, season: $season, seasonYear: $seasonYear, sort: $sort, isAdult: false) {
               ${MEDIA_FIELDS}
             }
           }

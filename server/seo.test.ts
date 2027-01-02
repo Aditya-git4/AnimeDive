@@ -94,7 +94,7 @@ await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
 const { port } = srv.address() as { port: number };
 
 async function req(p: string) {
-  return new Promise<{ status: number; type: string; body: string }>((resolve, reject) => {
+  return new Promise<{ status: number; type: string; location: string; body: string }>((resolve, reject) => {
     http
       .get({ host: '127.0.0.1', port, path: p }, (res) => {
         let body = '';
@@ -103,6 +103,7 @@ async function req(p: string) {
           resolve({
             status: res.statusCode || 0,
             type: String(res.headers['content-type'] || ''),
+            location: String(res.headers.location || ''),
             body,
           })
         );
@@ -116,7 +117,8 @@ try {
   assert.equal(robots.status, 200);
   assert.match(robots.type, /text\/plain/);
   assert.match(robots.body, /Disallow: \/api\//);
-  assert.match(robots.body, /Disallow: \/watch\//);
+  assert.equal(robots.body.includes('Disallow: /watch/'), false, 'robots.txt must allow /watch/ so Google sees noindex');
+  assert.equal(robots.body.includes('Disallow: /history'), false, 'robots.txt must allow /history so Google sees noindex');
   assert.match(robots.body, /Sitemap: https:\/\/animetype\.linkpc\.net\/sitemap\.xml/);
 
   const sitemapIndex = await req('/sitemap.xml');
@@ -141,7 +143,18 @@ try {
   assert.match(home.body, /application\/ld\+json/);
   assert.match(home.body, /WebSite/);
 
-  const animeOk = await req('/anime/solo-leveling');
+  // Non-canonical slug redirects 301 permanently to canonical ID+slug URL
+  const animeRedirect = await req('/anime/solo-leveling');
+  assert.equal(animeRedirect.status, 301);
+  assert.equal(animeRedirect.location, '/anime/151807-solo-leveling');
+
+  // Query parameters are preserved on canonical 301 redirect
+  const animeRedirectQuery = await req('/anime/solo-leveling?ref=share');
+  assert.equal(animeRedirectQuery.status, 301);
+  assert.equal(animeRedirectQuery.location, '/anime/151807-solo-leveling?ref=share');
+
+  // Canonical URL itself returns HTTP 200 (no redirect loop)
+  const animeOk = await req('/anime/151807-solo-leveling');
   assert.equal(animeOk.status, 200);
   assert.match(animeOk.body, /<title>Solo Leveling \(2024\)/);
   assert.match(animeOk.body, /canonical" href="https:\/\/animetype\.linkpc\.net\/anime\/151807-solo-leveling"/);

@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
+  ANIME_GENRES,
   type AiringScheduleItem,
   type AnimeMedia,
   type AppView,
@@ -89,12 +90,37 @@ interface ParsedRoute {
   animeId?: number;
   episode?: number;
   animeSlug?: string;
+  genre?: string;
+  season?: string | null;
+  year?: number | null;
+}
+
+function slugifySimple(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 function parseRoute(pathname: string): ParsedRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
-  if (clean === '/discover' || clean.startsWith('/genre/') || clean.startsWith('/season/')) {
-    return { view: 'discover' };
+  if (clean === '/discover') return { view: 'discover', genre: 'All', season: null, year: null };
+  const genreMatch = clean.match(/^\/genre\/([^/]+)$/);
+  if (genreMatch) {
+    const slug = slugifySimple(decodeURIComponent(genreMatch[1]));
+    const matched = ANIME_GENRES.find((g) => slugifySimple(g) === slug);
+    return { view: 'discover', genre: matched || 'All', season: null, year: null };
+  }
+  const seasonMatch = clean.match(/^\/season\/(winter|spring|summer|fall)-(\d{4})$/i);
+  if (seasonMatch) {
+    return {
+      view: 'discover',
+      genre: 'All',
+      season: seasonMatch[1].toUpperCase(),
+      year: Number(seasonMatch[2]),
+    };
   }
   if (clean === '/schedule') return { view: 'schedule' };
   if (clean === '/history') return { view: 'history' };
@@ -128,6 +154,15 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
   const [prevView, setPrevView] = useState<AppView>('home');
+  const [discoverFilters, setDiscoverFilters] = useState<{
+    genre: string;
+    season: string | null;
+    year: number | null;
+  }>({
+    genre: initialRoute.genre || 'All',
+    season: initialRoute.season || null,
+    year: initialRoute.year || null,
+  });
 
   // Firebase Auth readiness gate
   const [authReady, setAuthReady] = useState(false);
@@ -360,6 +395,13 @@ export default function App() {
     const onPopState = () => {
       const route = parseRoute(window.location.pathname);
       setActiveView(route.view);
+      if (route.view === 'discover') {
+        setDiscoverFilters({
+          genre: route.genre || 'All',
+          season: route.season || null,
+          year: route.year || null,
+        });
+      }
       if (route.view === 'watch' && route.animeId) {
         const nextEp = route.episode || 1;
         setWatchEpisode(nextEp);
@@ -387,12 +429,31 @@ export default function App() {
       if (current !== 'watch') setPrevView(current);
       return next;
     });
+    if (next === 'discover') {
+      setDiscoverFilters({ genre: 'All', season: null, year: null });
+    }
     const targetPath = buildRoutePath(next);
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  const handleDiscoverFilterChange = useCallback(
+    (filters: { genre: string; season: string | null; year: number | null }) => {
+      setDiscoverFilters(filters);
+      let targetPath = '/discover';
+      if (filters.season && filters.year) {
+        targetPath = `/season/${filters.season.toLowerCase()}-${filters.year}`;
+      } else if (filters.genre && filters.genre !== 'All') {
+        targetPath = `/genre/${slugifySimple(filters.genre)}`;
+      }
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+    },
+    []
+  );
 
   const allKnownMedia = useMemo(() => {
     const map = new Map<number, AnimeMedia>();
@@ -888,6 +949,10 @@ export default function App() {
                   <DiscoverView
                     history={userData.history}
                     watchlist={userData.watchlist}
+                    initialGenre={discoverFilters.genre}
+                    initialSeason={discoverFilters.season}
+                    initialYear={discoverFilters.year}
+                    onFilterChange={handleDiscoverFilterChange}
                     onSelectAnime={setSelectedAnime}
                     onPlayAnime={handlePlayAnime}
                     onToggleSave={handleToggleSave}

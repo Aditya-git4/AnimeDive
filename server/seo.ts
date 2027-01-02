@@ -177,8 +177,6 @@ export function renderRobotsTxt(): string {
     'Allow: /discover',
     'Allow: /schedule',
     'Disallow: /api/',
-    'Disallow: /watch/',
-    'Disallow: /history',
     '',
     `Sitemap: ${SITE_ORIGIN}/sitemap.xml`,
     '',
@@ -640,6 +638,12 @@ export function registerSeoRoutes(
 
     const title = getDisplayTitle(media);
     const canonicalSlug = buildAnimeSlug(media);
+    if (req.params.slug !== canonicalSlug) {
+      const qIndex = req.originalUrl.indexOf('?');
+      const querySuffix = qIndex >= 0 ? req.originalUrl.slice(qIndex) : '';
+      res.redirect(301, `/anime/${canonicalSlug}${querySuffix}`);
+      return;
+    }
     const canonical = `${SITE_ORIGIN}/anime/${canonicalSlug}`;
     const rawDesc = stripHtml(media.description);
     const description = truncate(
