@@ -88,13 +88,20 @@ interface ParsedRoute {
   view: AppView;
   animeId?: number;
   episode?: number;
+  animeSlug?: string;
 }
 
 function parseRoute(pathname: string): ParsedRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
-  if (clean === '/discover') return { view: 'discover' };
+  if (clean === '/discover' || clean.startsWith('/genre/') || clean.startsWith('/season/')) {
+    return { view: 'discover' };
+  }
   if (clean === '/schedule') return { view: 'schedule' };
   if (clean === '/history') return { view: 'history' };
+  const animeMatch = clean.match(/^\/anime\/([^/]+)$/);
+  if (animeMatch) {
+    return { view: 'home', animeSlug: decodeURIComponent(animeMatch[1]) };
+  }
   const watchMatch = clean.match(/^\/watch\/(\d+)(?:\/(\d+))?$/);
   if (watchMatch) {
     const animeId = Number(watchMatch[1]);
@@ -295,6 +302,24 @@ export default function App() {
     return () => {
       mounted = false;
     };
+  }, []);
+
+  // Open anime detail sheet directly when visiting /anime/:slug
+  useEffect(() => {
+    if (!initialRoute.animeSlug) return;
+    let cancelled = false;
+    fetch(`/api/anime/by-slug/${encodeURIComponent(initialRoute.animeSlug)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { media?: AnimeMedia } | null) => {
+        if (!cancelled && data?.media) {
+          setSelectedAnime(data.media);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Restore watch view on direct load / refresh of /watch/:animeId/:episode

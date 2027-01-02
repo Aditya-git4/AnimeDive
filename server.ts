@@ -13,6 +13,7 @@ import {
   type AnilistMatchMeta,
   type StreamAudio,
 } from './server/gogoanime.js';
+import { registerSeoRoutes, type SeoAnimeItem, type SeoDataProvider } from './server/seo.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -705,6 +706,127 @@ export function createApiApp() {
     }
   });
 
+  // SEO routes (robots.txt, XML sitemaps, server-injected HTML meta + JSON-LD + real 404s)
+  const seoProvider: SeoDataProvider = {
+    async getHomeCatalog() {
+      const cacheKey = 'home_catalog';
+      const cached = getCached<{
+        trending: SeoAnimeItem[];
+        popular: SeoAnimeItem[];
+        topRated: SeoAnimeItem[];
+        upcoming: SeoAnimeItem[];
+        movies: SeoAnimeItem[];
+      }>(cacheKey);
+      if (cached) return cached;
+      const query = `
+        query HomeCatalog {
+          trending: Page(page: 1, perPage: 12) { media(type: ANIME, sort: TRENDING_DESC, isAdult: false) { ${MEDIA_FIELDS} } }
+          popular: Page(page: 1, perPage: 12) { media(type: ANIME, sort: POPULARITY_DESC, status: RELEASING, isAdult: false) { ${MEDIA_FIELDS} } }
+          topRated: Page(page: 1, perPage: 12) { media(type: ANIME, sort: SCORE_DESC, isAdult: false) { ${MEDIA_FIELDS} } }
+          upcoming: Page(page: 1, perPage: 12) { media(type: ANIME, status: NOT_YET_RELEASED, sort: POPULARITY_DESC, isAdult: false) { ${MEDIA_FIELDS} } }
+          movies: Page(page: 1, perPage: 12) { media(type: ANIME, format: MOVIE, sort: POPULARITY_DESC, isAdult: false) { ${MEDIA_FIELDS} } }
+        }
+      `;
+      const data = await queryAniList(query);
+      const extract = (key: string) => {
+        const page = data[key] as { media?: Record<string, unknown>[] } | undefined;
+        return Array.isArray(page?.media) ? (page.media.map(normalizeMedia) as SeoAnimeItem[]) : [];
+      };
+      const payload = {
+        trending: extract('trending'),
+        popular: extract('popular'),
+        topRated: extract('topRated'),
+        upcoming: extract('upcoming'),
+        movies: extract('movies'),
+      };
+      setCached(cacheKey, payload, 10 * 60 * 1000);
+      return payload;
+    },
+    async getAnimeById(id: number) {
+      const cacheKey = `details:${id}`;
+      const cached = getCached<{ media: SeoAnimeItem }>(cacheKey);
+      if (cached?.media) return cached.media;
+      const query = `
+        query AnimeDetails($id: Int) {
+          Media(id: $id, type: ANIME, isAdult: false) {
+            ${MEDIA_FIELDS}
+            recommendations(perPage: 10, sort: RATING_DESC) {
+              nodes { mediaRecommendation { ${MEDIA_FIELDS} } }
+            }
+          }
+        }
+      `;
+      const data = await queryAniList(query, { id });
+      const raw = data.Media as Record<string, unknown> | undefined;
+      if (!raw) return null;
+      const recsRaw = raw.recommendations as {
+        nodes?: { mediaRecommendation?: Record<string, unknown> | null }[];
+      } | null;
+      const media = {
+        ...normalizeMedia(raw),
+        recommendations: (recsRaw?.nodes || [])
+          .map((n) => n.mediaRecommendation)
+          .filter((m): m is Record<string, unknown> => Boolean(m))
+          .map(normalizeMedia),
+      } as SeoAnimeItem;
+      setCached(cacheKey, { media, source: 'anilist' }, 15 * 60 * 1000);
+      return media;
+    },
+    async searchAnimeByTitle(q: string) {
+      const cacheKey = `seo_title:${q.toLowerCase()}`;
+      const cached = getCached<SeoAnimeItem[]>(cacheKey);
+      if (cached) return cached;
+      const query = `
+        query SeoTitleSearch($search: String) {
+          Page(page: 1, perPage: 5) {
+            media(type: ANIME, search: $search, sort: SEARCH_MATCH, isAdult: false) { ${MEDIA_FIELDS} }
+          }
+        }
+      `;
+      const data = await queryAniList(query, { search: q });
+      const page = data.Page as { media?: Record<string, unknown>[] } | undefined;
+      const items = (page?.media || []).map(normalizeMedia) as SeoAnimeItem[];
+      setCached(cacheKey, items, 10 * 60 * 1000);
+      return items;
+    },
+    async searchAnimeByGenre(genre: string) {
+      const cacheKey = `seo_genre:${genre}`;
+      const cached = getCached<SeoAnimeItem[]>(cacheKey);
+      if (cached) return cached;
+      const query = `
+        query SeoGenre($genre: String) {
+          Page(page: 1, perPage: 24) {
+            media(type: ANIME, genre: $genre, sort: POPULARITY_DESC, isAdult: false) { ${MEDIA_FIELDS} }
+          }
+        }
+      `;
+      const data = await queryAniList(query, { genre });
+      const page = data.Page as { media?: Record<string, unknown>[] } | undefined;
+      const items = (page?.media || []).map(normalizeMedia) as SeoAnimeItem[];
+      setCached(cacheKey, items, 15 * 60 * 1000);
+      return items;
+    },
+    async searchAnimeBySeason(season, year) {
+      const cacheKey = `seo_season:${season}:${year}`;
+      const cached = getCached<SeoAnimeItem[]>(cacheKey);
+      if (cached) return cached;
+      const query = `
+        query SeoSeason($season: MediaSeason, $seasonYear: Int) {
+          Page(page: 1, perPage: 24) {
+            media(type: ANIME, season: $season, seasonYear: $seasonYear, sort: POPULARITY_DESC, isAdult: false) { ${MEDIA_FIELDS} }
+          }
+        }
+      `;
+      const data = await queryAniList(query, { season, seasonYear: year });
+      const page = data.Page as { media?: Record<string, unknown>[] } | undefined;
+      const items = (page?.media || []).map(normalizeMedia) as SeoAnimeItem[];
+      setCached(cacheKey, items, 15 * 60 * 1000);
+      return items;
+    },
+  };
+
+  registerSeoRoutes(app, path.resolve(__dirname, 'dist'), seoProvider);
+
   return app;
 }
 
@@ -721,12 +843,25 @@ async function createApp() {
     });
     app.use(vite.middlewares);
   } else if (fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
+    // Serve hashed static assets with long-lived immutable caching; SEO HTML is handled by registerSeoRoutes
+    app.use(
+      express.static(distDir, {
+        index: false,
+        maxAge: '1y',
+        immutable: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.use((req, res, next) => {
       if (req.path.startsWith('/api/')) {
         next();
         return;
       }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
