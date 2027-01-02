@@ -103,6 +103,17 @@ interface ParsedRoute {
 
 function parseRoute(pathname: string, mode: SiteMode = 'en'): ParsedRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/hindi') return { view: 'home' };
+  const hindiGenreMatch = clean.match(/^\/hindi\/genre\/([^/]+)$/);
+  if (hindiGenreMatch) {
+    const slug = slugifyGenre(decodeURIComponent(hindiGenreMatch[1]));
+    const matched = HINDI_GENRES.find((g) => slugifyGenre(g) === slug);
+    return { view: 'discover', genre: matched || 'All', season: null, year: null };
+  }
+  const hindiAnimeMatch = clean.match(/^\/hindi\/([^/]+)$/);
+  if (hindiAnimeMatch) {
+    return { view: 'home', animeSlug: decodeURIComponent(hindiAnimeMatch[1]) };
+  }
   if (clean === '/discover') return { view: 'discover', genre: 'All', season: null, year: null };
   const genreMatch = clean.match(/^\/genre\/([^/]+)$/);
   if (genreMatch) {
@@ -150,7 +161,9 @@ function buildRoutePath(view: AppView, animeId?: number, episode?: number): stri
 }
 
 export default function App() {
-  const [siteMode, setSiteMode] = useState<SiteMode>(() => loadSiteMode());
+  const [siteMode, setSiteMode] = useState<SiteMode>(() =>
+    /^\/hindi(\/|$)/i.test(window.location.pathname) ? 'hi' : loadSiteMode()
+  );
   const initialRoute = useMemo(
     () => parseRoute(window.location.pathname, siteMode),
     // Initial route is parsed once using the persisted mode at boot.
@@ -375,10 +388,23 @@ export default function App() {
     };
   }, [siteMode]);
 
-  // Open anime detail sheet directly when visiting /anime/:slug (English SEO route)
+  // Open anime detail sheet directly when visiting /anime/:slug or /hindi/:slug
   useEffect(() => {
-    if (!initialRoute.animeSlug || siteMode !== 'en') return;
+    if (!initialRoute.animeSlug) return;
     let cancelled = false;
+    if (siteMode === 'hi') {
+      const idMatch = /^(\d+)/.exec(initialRoute.animeSlug);
+      if (idMatch) {
+        fetchAnimeDetails(Number(idMatch[1]), 'hi')
+          .then((media) => {
+            if (!cancelled && media) setSelectedAnime(media);
+          })
+          .catch(() => {});
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
     fetch(`/api/anime/by-slug/${encodeURIComponent(initialRoute.animeSlug)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { media?: AnimeMedia } | null) => {

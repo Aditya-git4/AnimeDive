@@ -58,6 +58,16 @@ export interface SeoDataProvider {
   searchAnimeByTitle: (query: string) => Promise<SeoAnimeItem[]>;
   searchAnimeByGenre: (genre: string) => Promise<SeoAnimeItem[]>;
   searchAnimeBySeason: (season: SeasonName, year: number) => Promise<SeoAnimeItem[]>;
+  getHindiHomeCatalog?: () => Promise<{
+    trending: SeoAnimeItem[];
+    popular: SeoAnimeItem[];
+    topRated: SeoAnimeItem[];
+    upcoming: SeoAnimeItem[];
+    movies: SeoAnimeItem[];
+  }>;
+  getHindiAnimeById?: (id: number) => Promise<SeoAnimeItem | null>;
+  searchHindiByTitle?: (query: string) => Promise<SeoAnimeItem[]>;
+  searchHindiByGenre?: (genre: string) => Promise<SeoAnimeItem[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -172,6 +182,7 @@ export function renderRobotsTxt(): string {
     'User-agent: *',
     'Allow: /',
     'Allow: /anime/',
+    'Allow: /hindi/',
     'Allow: /genre/',
     'Allow: /season/',
     'Allow: /discover',
@@ -375,12 +386,18 @@ function buildAnimePageHtml(media: SeoAnimeItem, canonical: string): string {
   </main>`;
 }
 
-function buildListPageHtml(heading: string, subtitle: string, items: SeoAnimeItem[]): string {
+function buildListPageHtml(
+  heading: string,
+  subtitle: string,
+  items: SeoAnimeItem[],
+  itemBasePath: '/anime' | '/hindi' = '/anime'
+): string {
+  const suffix = itemBasePath === '/hindi' ? ' (Hindi Dub)' : '';
   const list = items
     .slice(0, 24)
     .map(
       (m) =>
-        `<li><a href="/anime/${escapeHtml(buildAnimeSlug(m))}">${escapeHtml(getDisplayTitle(m))}</a>${
+        `<li><a href="${itemBasePath}/${escapeHtml(buildAnimeSlug(m))}">${escapeHtml(getDisplayTitle(m))}${suffix}</a>${
           m.seasonYear ? ` (${m.seasonYear})` : ''
         }</li>`
     )
@@ -419,15 +436,13 @@ export function registerSeoRoutes(
 
   // Sitemap index
   app.get('/sitemap.xml', (_req: Request, res: Response) => {
+    const sitemaps = ['/sitemaps/static.xml', '/sitemaps/genres.xml', '/sitemaps/anime-1.xml'];
+    if (provider.getHindiHomeCatalog) {
+      sitemaps.push('/sitemaps/hindi-1.xml');
+    }
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.send(
-      renderSitemapIndex([
-        '/sitemaps/static.xml',
-        '/sitemaps/genres.xml',
-        '/sitemaps/anime-1.xml',
-      ])
-    );
+    res.send(renderSitemapIndex(sitemaps));
   });
 
   app.get('/sitemaps/static.xml', (_req: Request, res: Response) => {
@@ -439,6 +454,9 @@ export function registerSeoRoutes(
         { loc: `${SITE_ORIGIN}/`, lastmod, changefreq: 'daily', priority: '1.0' },
         { loc: `${SITE_ORIGIN}/discover`, lastmod, changefreq: 'daily', priority: '0.9' },
         { loc: `${SITE_ORIGIN}/schedule`, lastmod, changefreq: 'daily', priority: '0.8' },
+        ...(provider.getHindiHomeCatalog
+          ? [{ loc: `${SITE_ORIGIN}/hindi`, lastmod, changefreq: 'daily' as const, priority: '0.95' }]
+          : []),
       ])
     );
   });
@@ -776,6 +794,226 @@ export function registerSeoRoutes(
         `Seasonal anime releases for ${prettySeason} ${parsed.year}.`,
         items
       ),
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Hindi-dub SEO sitemap and routes (/hindi, /hindi/genre/:slug, /hindi/:slug)
+  // -------------------------------------------------------------------------
+
+  app.get('/sitemaps/hindi-1.xml', async (_req: Request, res: Response) => {
+    if (!provider.getHindiHomeCatalog) {
+      res.status(404).setHeader('Content-Type', 'text/plain; charset=utf-8').send('Not found');
+      return;
+    }
+    try {
+      const catalog = await provider.getHindiHomeCatalog();
+      const unique = new Map<number, SeoAnimeItem>();
+      [
+        ...catalog.trending,
+        ...catalog.popular,
+        ...catalog.topRated,
+        ...catalog.upcoming,
+        ...catalog.movies,
+      ].forEach((m) => {
+        if (m && m.id > 0 && !unique.has(m.id)) unique.set(m.id, m);
+      });
+      const lastmod = todayIsoDate();
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(
+        renderUrlSet([
+          { loc: `${SITE_ORIGIN}/hindi`, lastmod, changefreq: 'daily', priority: '0.95' },
+          ...VALID_GENRES.map((genre) => ({
+            loc: `${SITE_ORIGIN}/hindi/genre/${slugify(genre)}`,
+            lastmod,
+            changefreq: 'weekly' as const,
+            priority: '0.7',
+          })),
+          ...Array.from(unique.values()).map((m) => ({
+            loc: `${SITE_ORIGIN}/hindi/${buildAnimeSlug(m)}`,
+            lastmod,
+            changefreq: 'weekly' as const,
+            priority: '0.85',
+          })),
+        ])
+      );
+    } catch {
+      res.status(502).setHeader('Content-Type', 'text/plain; charset=utf-8').send('Unable to generate sitemap');
+    }
+  });
+
+  app.get('/hindi', async (_req: Request, res: Response) => {
+    if (!provider.getHindiHomeCatalog) {
+      sendHtml(res, 404, {
+        title: `Not Found — ${SITE_NAME}`,
+        description: 'Hindi catalog is not available.',
+        canonical: `${SITE_ORIGIN}/`,
+        robots: 'noindex, nofollow',
+      });
+      return;
+    }
+    let items: SeoAnimeItem[] = [];
+    try {
+      const catalog = await provider.getHindiHomeCatalog();
+      const seen = new Set<number>();
+      for (const m of [...catalog.trending, ...catalog.popular, ...catalog.movies]) {
+        if (!seen.has(m.id)) {
+          seen.add(m.id);
+          items.push(m);
+        }
+      }
+    } catch {
+      items = [];
+    }
+    const canonical = `${SITE_ORIGIN}/hindi`;
+    sendHtml(res, 200, {
+      title: `Watch Hindi Dubbed Anime Online — ${SITE_NAME}`,
+      description: `Stream Hindi dubbed anime series and movies online on ${SITE_NAME}. Browse trending Hindi dubs, seasons, and episodes.`,
+      canonical,
+      jsonLd: [
+        buildBreadcrumbJsonLd([
+          { name: 'Home', url: `${SITE_ORIGIN}/` },
+          { name: 'Hindi Dub Anime', url: canonical },
+        ]),
+      ],
+      initialHtml: buildListPageHtml(
+        'Watch Hindi Dubbed Anime Online',
+        'Trending Hindi dubbed anime series and movies with episode lists and seasons.',
+        items,
+        '/hindi'
+      ),
+    });
+  });
+
+  app.get('/hindi/genre/:slug', async (req: Request, res: Response) => {
+    const genre = findGenreBySlug(req.params.slug || '');
+    if (!genre || !provider.searchHindiByGenre) {
+      sendHtml(
+        res,
+        404,
+        {
+          title: `Genre Not Found — ${SITE_NAME}`,
+          description: 'The requested Hindi anime genre could not be found.',
+          canonical: `${SITE_ORIGIN}/hindi`,
+          robots: 'noindex, nofollow',
+        },
+        'no-store'
+      );
+      return;
+    }
+    const slug = slugify(genre);
+    const canonical = `${SITE_ORIGIN}/hindi/genre/${slug}`;
+    let items: SeoAnimeItem[] = [];
+    try {
+      items = await provider.searchHindiByGenre(genre);
+    } catch {
+      items = [];
+    }
+    sendHtml(res, 200, {
+      title: `Best ${genre} Anime in Hindi Dub — ${SITE_NAME}`,
+      description: `Watch popular ${genre} anime series and movies in Hindi dub online on ${SITE_NAME}.`,
+      canonical,
+      jsonLd: [
+        buildBreadcrumbJsonLd([
+          { name: 'Home', url: `${SITE_ORIGIN}/` },
+          { name: 'Hindi Dub Anime', url: `${SITE_ORIGIN}/hindi` },
+          { name: `${genre} Hindi Dub`, url: canonical },
+        ]),
+      ],
+      initialHtml: buildListPageHtml(
+        `${genre} Anime in Hindi Dub`,
+        `Popular ${genre} anime series and movies available in Hindi dub.`,
+        items,
+        '/hindi'
+      ),
+    });
+  });
+
+  app.get('/hindi/:slug', async (req: Request, res: Response) => {
+    if (!provider.getHindiAnimeById || !provider.searchHindiByTitle) {
+      sendHtml(res, 404, {
+        title: `Not Found — ${SITE_NAME}`,
+        description: 'Hindi catalog is not available.',
+        canonical: `${SITE_ORIGIN}/`,
+        robots: 'noindex, nofollow',
+      });
+      return;
+    }
+    const rawSlug = req.params.slug || '';
+    const parsed = parseAnimeSlug(rawSlug);
+    let media: SeoAnimeItem | null = null;
+    try {
+      if (parsed.id) {
+        media = await provider.getHindiAnimeById(parsed.id);
+      } else if (parsed.searchTerm) {
+        const matches = await provider.searchHindiByTitle(parsed.searchTerm);
+        media = matches[0] || null;
+      }
+    } catch {
+      media = null;
+    }
+
+    if (!media) {
+      sendHtml(
+        res,
+        404,
+        {
+          title: `Hindi Anime Not Found — ${SITE_NAME}`,
+          description: 'The requested Hindi dubbed anime could not be found.',
+          canonical: `${SITE_ORIGIN}/hindi`,
+          robots: 'noindex, nofollow',
+        },
+        'no-store'
+      );
+      return;
+    }
+
+    const canonicalSlug = buildAnimeSlug(media);
+    if (rawSlug !== canonicalSlug) {
+      const qIdx = req.originalUrl.indexOf('?');
+      const qs = qIdx >= 0 ? req.originalUrl.slice(qIdx) : '';
+      res.redirect(301, `/hindi/${canonicalSlug}${qs}`);
+      return;
+    }
+
+    const title = media.title.english || media.title.romaji || 'Anime';
+    const canonical = `${SITE_ORIGIN}/hindi/${canonicalSlug}`;
+    const descRaw = stripHtml(media.description);
+    const epPart = media.episodes ? ` — All ${media.episodes} Episodes` : '';
+    const description = descRaw
+      ? `Watch ${title} in Hindi dub on ${SITE_NAME}. ${descRaw}`.slice(0, 160)
+      : `Watch ${title} Hindi dubbed online on ${SITE_NAME}${epPart}.`;
+    const image = media.bannerImage || media.coverImage?.extraLarge || DEFAULT_OG_IMAGE;
+
+    const schemaBlock: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': media.format === 'MOVIE' ? 'Movie' : 'TVSeries',
+      name: `${title} (Hindi Dub)`,
+      alternateName: title,
+      inLanguage: 'hi',
+      url: canonical,
+      description,
+      image,
+      genre: media.genres,
+    };
+    if (media.episodes) schemaBlock.numberOfEpisodes = media.episodes;
+
+    sendHtml(res, 200, {
+      title: `${title} Hindi Dub${epPart} — Watch Online | ${SITE_NAME}`,
+      description,
+      canonical,
+      ogImage: image,
+      ogImageAlt: `${title} Hindi Dub`,
+      jsonLd: [
+        schemaBlock,
+        buildBreadcrumbJsonLd([
+          { name: 'Home', url: `${SITE_ORIGIN}/` },
+          { name: 'Hindi Dub Anime', url: `${SITE_ORIGIN}/hindi` },
+          { name: `${title} Hindi Dub`, url: canonical },
+        ]),
+      ],
+      initialHtml: buildAnimePageHtml(media, canonical),
     });
   });
 }

@@ -1005,6 +1005,27 @@ export function createApiApp() {
       setCached(cacheKey, items, 15 * 60 * 1000);
       return items;
     },
+    async getHindiHomeCatalog() {
+      return (await fetchHindiHome()) as unknown as {
+        trending: SeoAnimeItem[];
+        popular: SeoAnimeItem[];
+        topRated: SeoAnimeItem[];
+        upcoming: SeoAnimeItem[];
+        movies: SeoAnimeItem[];
+      };
+    },
+    async getHindiAnimeById(id: number) {
+      const res = await fetchHindiDetails(id);
+      return (res?.media || null) as unknown as SeoAnimeItem | null;
+    },
+    async searchHindiByTitle(q: string) {
+      const res = await fetchHindiSearch({ q, page: 1 });
+      return (res?.items || []) as unknown as SeoAnimeItem[];
+    },
+    async searchHindiByGenre(genre: string) {
+      const res = await fetchHindiSearch({ genre, page: 1 });
+      return (res?.items || []) as unknown as SeoAnimeItem[];
+    },
   };
 
   registerSeoRoutes(app, path.resolve(__dirname, 'dist'), seoProvider);
