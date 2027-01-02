@@ -15,6 +15,7 @@ import { OperationType, db, handleFirestoreError } from '../firebase';
 import type {
   AnimeMedia,
   CustomStreamSource,
+  SiteMode,
   ThemeMode,
   WatchHistoryEntry,
 } from '../types/anime';
@@ -22,6 +23,12 @@ import { getDisplayTitle } from '../types/anime';
 import type { UserDataBundle } from './storage';
 
 const clampStr = (s: string | null | undefined, max: number) => (s || '').slice(0, max);
+
+// Hindi mode keeps a completely separate cloud namespace so its profile, history,
+// watchlist and custom streams never mix with English mode cloud data.
+function collectionRoot(mode: SiteMode): 'users' | 'hindiUsers' {
+  return mode === 'hi' ? 'hindiUsers' : 'users';
+}
 
 export interface CloudUserProfileDoc {
   uid: string;
@@ -31,15 +38,19 @@ export interface CloudUserProfileDoc {
   theme: ThemeMode;
 }
 
-export async function ensureCloudUserProfile(params: {
-  uid: string;
-  displayName: string;
-  email: string;
-  interests: string[];
-  theme: ThemeMode;
-}): Promise<CloudUserProfileDoc> {
-  const path = `users/${params.uid}`;
-  const ref = doc(db, 'users', params.uid);
+export async function ensureCloudUserProfile(
+  params: {
+    uid: string;
+    displayName: string;
+    email: string;
+    interests: string[];
+    theme: ThemeMode;
+  },
+  mode: SiteMode = 'en'
+): Promise<CloudUserProfileDoc> {
+  const root = collectionRoot(mode);
+  const path = `${root}/${params.uid}`;
+  const ref = doc(db, root, params.uid);
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
@@ -78,10 +89,12 @@ export async function ensureCloudUserProfile(params: {
 
 export async function updateCloudUserPrefs(
   uid: string,
-  updates: { interests?: string[]; theme?: ThemeMode; displayName?: string }
+  updates: { interests?: string[]; theme?: ThemeMode; displayName?: string },
+  mode: SiteMode = 'en'
 ): Promise<void> {
-  const path = `users/${uid}`;
-  const ref = doc(db, 'users', uid);
+  const root = collectionRoot(mode);
+  const path = `${root}/${uid}`;
+  const ref = doc(db, root, uid);
   const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
   if (updates.interests) {
     payload.interests = updates.interests.slice(0, 15).map((g) => clampStr(g, 40));
@@ -99,10 +112,14 @@ export async function updateCloudUserPrefs(
   }
 }
 
-export async function loadCloudUserData(uid: string): Promise<UserDataBundle> {
-  const historyPath = `users/${uid}/watchHistory`;
-  const watchlistPath = `users/${uid}/watchlist`;
-  const streamsPath = `users/${uid}/customStreams`;
+export async function loadCloudUserData(
+  uid: string,
+  mode: SiteMode = 'en'
+): Promise<UserDataBundle> {
+  const root = collectionRoot(mode);
+  const historyPath = `${root}/${uid}/watchHistory`;
+  const watchlistPath = `${root}/${uid}/watchlist`;
+  const streamsPath = `${root}/${uid}/customStreams`;
 
   try {
     const [histSnap, listSnap, streamSnap] = await Promise.all([
@@ -160,11 +177,13 @@ export async function loadCloudUserData(uid: string): Promise<UserDataBundle> {
 
 export async function saveCloudWatchHistory(
   uid: string,
-  entry: WatchHistoryEntry
+  entry: WatchHistoryEntry,
+  mode: SiteMode = 'en'
 ): Promise<void> {
+  const root = collectionRoot(mode);
   const animeKey = String(Math.floor(Math.abs(entry.animeId)));
-  const path = `users/${uid}/watchHistory/${animeKey}`;
-  const ref = doc(db, 'users', uid, 'watchHistory', animeKey);
+  const path = `${root}/${uid}/watchHistory/${animeKey}`;
+  const ref = doc(db, root, uid, 'watchHistory', animeKey);
   try {
     await setDoc(ref, {
       uid,
@@ -186,11 +205,16 @@ export async function saveCloudWatchHistory(
   }
 }
 
-export async function deleteCloudWatchHistory(uid: string, animeId: number): Promise<void> {
+export async function deleteCloudWatchHistory(
+  uid: string,
+  animeId: number,
+  mode: SiteMode = 'en'
+): Promise<void> {
+  const root = collectionRoot(mode);
   const animeKey = String(Math.floor(Math.abs(animeId)));
-  const path = `users/${uid}/watchHistory/${animeKey}`;
+  const path = `${root}/${uid}/watchHistory/${animeKey}`;
   try {
-    await deleteDoc(doc(db, 'users', uid, 'watchHistory', animeKey));
+    await deleteDoc(doc(db, root, uid, 'watchHistory', animeKey));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -199,11 +223,13 @@ export async function deleteCloudWatchHistory(uid: string, animeId: number): Pro
 export async function setCloudWatchlistItem(
   uid: string,
   media: AnimeMedia,
-  saved: boolean
+  saved: boolean,
+  mode: SiteMode = 'en'
 ): Promise<void> {
+  const root = collectionRoot(mode);
   const animeKey = String(Math.floor(Math.abs(media.id)));
-  const path = `users/${uid}/watchlist/${animeKey}`;
-  const ref = doc(db, 'users', uid, 'watchlist', animeKey);
+  const path = `${root}/${uid}/watchlist/${animeKey}`;
+  const ref = doc(db, root, uid, 'watchlist', animeKey);
   try {
     if (!saved) {
       await deleteDoc(ref);
@@ -226,13 +252,15 @@ export async function saveCloudCustomStream(
   uid: string,
   animeId: number,
   episode: number,
-  source: CustomStreamSource | null
+  source: CustomStreamSource | null,
+  mode: SiteMode = 'en'
 ): Promise<void> {
+  const root = collectionRoot(mode);
   const animeKey = String(Math.floor(Math.abs(animeId)));
   const ep = Math.max(1, Math.min(5000, Math.floor(episode)));
   const streamKey = `${animeKey}_${ep}`;
-  const path = `users/${uid}/customStreams/${streamKey}`;
-  const ref = doc(db, 'users', uid, 'customStreams', streamKey);
+  const path = `${root}/${uid}/customStreams/${streamKey}`;
+  const ref = doc(db, root, uid, 'customStreams', streamKey);
   try {
     if (!source) {
       await deleteDoc(ref);

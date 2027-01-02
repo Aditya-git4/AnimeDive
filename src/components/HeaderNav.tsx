@@ -1,12 +1,14 @@
 import { motion } from 'framer-motion';
 import { CalendarDays, Compass, History, Home, Search, User } from 'lucide-react';
-import type { AppView, UserProfile } from '../types/anime';
+import type { AppView, SiteMode, UserProfile } from '../types/anime';
 import { AnimatedBrandLogo } from './AnimatedBrandLogo';
 
 interface HeaderNavProps {
   activeView: AppView;
   onNavigate: (view: AppView) => void;
   user: UserProfile;
+  siteMode: SiteMode;
+  onToggleSiteMode: () => void;
   onOpenAccount: () => void;
   onOpenSearch: () => void;
 }
@@ -29,9 +31,14 @@ export function HeaderNav({
   activeView,
   onNavigate,
   user,
+  siteMode,
+  onToggleSiteMode,
   onOpenAccount,
   onOpenSearch,
 }: HeaderNavProps) {
+  const navItems = NAV_ITEMS.filter((item) => !(siteMode === 'hi' && item.id === 'schedule'));
+  const mobileTabs = MOBILE_TABS.filter((tab) => !(siteMode === 'hi' && tab.id === 'schedule'));
+
   return (
     <>
       <header className="glass-bar sticky top-0 z-40 h-14 border-b pt-safe">
@@ -51,7 +58,7 @@ export function HeaderNav({
             aria-label="Primary navigation"
             className="hidden items-center md:flex md:gap-5 lg:gap-7"
           >
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const isActive =
                 activeView === item.id || (activeView === 'watch' && item.id === 'home');
               return (
@@ -78,8 +85,44 @@ export function HeaderNav({
             })}
           </nav>
 
-          {/* Zone 3: Search button + primary account action */}
+          {/* Zone 3: Language toggle + search button + primary account action */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div
+              role="group"
+              aria-label="Language mode"
+              className="inline-flex h-9 shrink-0 items-center rounded-full bg-black/[0.06] p-0.5 dark:bg-white/[0.09]"
+            >
+              {(['en', 'hi'] as const).map((mode) => {
+                const active = siteMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={active}
+                    title={mode === 'hi' ? 'Switch to Hindi mode' : 'Switch to English mode'}
+                    aria-label={mode === 'hi' ? 'Hindi mode' : 'English mode'}
+                    onClick={() => {
+                      if (!active) onToggleSiteMode();
+                    }}
+                    className={`relative inline-flex h-8 min-w-[30px] items-center justify-center rounded-full px-2 text-[11px] font-semibold tracking-wide transition-colors ${
+                      active
+                        ? 'text-white dark:text-[#0E1117]'
+                        : 'text-[#525B70] hover:text-[#0E1117] dark:text-[#9AA3B5] dark:hover:text-white'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="language-mode-thumb"
+                        transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                        className="absolute inset-0 rounded-full bg-[#0E1117] dark:bg-white"
+                      />
+                    )}
+                    <span className="relative z-10">{mode === 'hi' ? 'HI' : 'EN'}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             <motion.button
               whileTap={{ scale: 0.92 }}
               type="button"
@@ -111,8 +154,12 @@ export function HeaderNav({
         aria-label="Mobile navigation"
         className="glass-bar fixed inset-x-0 bottom-0 z-40 border-t pb-safe md:hidden"
       >
-        <div className="grid h-14 grid-cols-4 items-center px-2">
-          {MOBILE_TABS.map((tab) => {
+        <div
+          className={`grid h-14 items-center px-2 ${
+            mobileTabs.length === 3 ? 'grid-cols-3' : 'grid-cols-4'
+          }`}
+        >
+          {mobileTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive =
               activeView === tab.id || (activeView === 'watch' && tab.id === 'home');

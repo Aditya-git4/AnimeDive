@@ -56,11 +56,13 @@ export interface HomeCatalogResponse {
   topRated: AnimeMedia[];
   upcoming: AnimeMedia[];
   movies: AnimeMedia[];
-  source: 'anilist' | 'fallback';
+  source: 'anilist' | 'fallback' | 'animetype-hi';
 }
 
+export type SiteMode = 'en' | 'hi';
+
 export type StreamServerId = 'auto' | 'megaplay' | 'megaplay-backup' | 'animehub';
-export type ActiveStreamServerId = Exclude<StreamServerId, 'auto'>;
+export type ActiveStreamServerId = Exclude<StreamServerId, 'auto'> | 'animetype-hi';
 
 export interface StreamServerInfo {
   requested: StreamServerId;
@@ -75,6 +77,7 @@ export interface CustomStreamSource {
   audio: 'sub' | 'dub';
   updatedAt: number;
   server?: StreamServerInfo;
+  backupEmbedUrl?: string | null;
 }
 
 export interface WatchHistoryEntry {
@@ -124,6 +127,41 @@ export const ANIME_GENRES = [
   'Thriller',
 ] as const;
 
+// Genres that have a verified Hindi-dub catalog page on AnimeSalt.
+export const HINDI_GENRES = [
+  'Action',
+  'Adventure',
+  'Comedy',
+  'Drama',
+  'Fantasy',
+  'Sci-Fi',
+  'Romance',
+  'Slice of Life',
+  'Sports',
+  'Supernatural',
+  'Thriller',
+  'Mystery',
+  'Psychological',
+  'School',
+  'Shounen',
+  'Super Power',
+  'Medical',
+  'Kids',
+  'Crime',
+  'Family',
+  'Music',
+  'Mecha',
+  'Historical',
+  'Military',
+  'War',
+  'Isekai',
+  'Gourmet',
+  'Time Travel',
+  'Suspense',
+  'Action & Adventure',
+  'Sci-Fi & Fantasy',
+] as const;
+
 export const DEMO_PREVIEW_STREAMS: { label: string; type: 'hls' | 'mp4'; url: string }[] = [
   {
     label: 'Adaptive HLS Test Stream',
@@ -136,6 +174,16 @@ export const DEMO_PREVIEW_STREAMS: { label: string; type: 'hls' | 'mp4'; url: st
     url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
   },
 ];
+
+export function slugifyGenre(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/&/g, ' ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
 
 export function getDisplayTitle(media: Pick<AnimeMedia, 'title'>): string {
   return media.title.english || media.title.romaji || media.title.native || 'Untitled';

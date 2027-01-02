@@ -43,6 +43,8 @@
           var isDark = saved ? saved === 'dark' : true;
           document.documentElement.classList.toggle('dark', isDark);
           document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+          var siteMode = localStorage.getItem('animetype_site_mode') === 'hi' ? 'hi' : 'en';
+          document.documentElement.dataset.langMode = siteMode;
         } catch (e) {}
       })();
     </script>

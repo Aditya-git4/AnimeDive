@@ -3,6 +3,7 @@ import { ArrowLeft, Bookmark, RefreshCw, TriangleAlert } from 'lucide-react';
 import {
   type AnimeMedia,
   type CustomStreamSource,
+  type SiteMode,
   type StreamAudio,
   type StreamServerId,
   type WatchHistoryEntry,
@@ -18,6 +19,7 @@ import { PlayerSkeleton } from '../components/Skeletons';
 
 interface WatchViewProps {
   media: AnimeMedia | null;
+  siteMode: SiteMode;
   episode: number;
   loading: boolean;
   historyEntry?: WatchHistoryEntry;
@@ -44,6 +46,8 @@ interface WatchViewProps {
 
 interface DisplayEpisode {
   number: number;
+  season?: number;
+  seasonEpisode?: number;
   title: string;
   hasSub: boolean;
   hasDub: boolean;
@@ -52,6 +56,7 @@ interface DisplayEpisode {
 
 export function WatchView({
   media,
+  siteMode,
   episode,
   loading,
   historyEntry,
@@ -77,7 +82,14 @@ export function WatchView({
 }: WatchViewProps) {
   const [theaterMode, setTheaterMode] = useState(false);
   const [autoNext, setAutoNext] = useState(true);
+  const [useBackupEmbed, setUseBackupEmbed] = useState(false);
+  const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const activeEpRef = useRef<HTMLButtonElement>(null);
+  const isHindi = siteMode === 'hi';
+
+  useEffect(() => {
+    setUseBackupEmbed(false);
+  }, [media?.id, episode, customSource?.url]);
 
   const providerEpisodes = streamSeries?.episodes;
   const providerTotal = providerEpisodes?.length ?? 0;
@@ -86,28 +98,65 @@ export function WatchView({
     if (providerEpisodes && providerEpisodes.length > 0) {
       return providerEpisodes.map((ep) => ({
         number: ep.number,
+        season: ep.season,
+        seasonEpisode: ep.seasonEpisode,
         title: ep.title,
-        hasSub: ep.hasSub,
+        hasSub: isHindi ? false : ep.hasSub,
         hasDub: ep.hasDub,
         filler: ep.filler,
       }));
     }
     const fallbackTotal = Math.max(
       episode,
-      media?.episodes || media?.nextAiringEpisode?.episode || 12
+      media?.episodes || media?.nextAiringEpisode?.episode || (isHindi ? 1 : 12)
     );
     return Array.from({ length: Math.min(2000, fallbackTotal) }, (_, idx) => ({
       number: idx + 1,
       title: `Episode ${idx + 1}`,
-      hasSub: true,
+      hasSub: !isHindi,
       hasDub: true,
       filler: false,
     }));
-  }, [providerEpisodes, episode, media?.episodes, media?.nextAiringEpisode?.episode]);
+  }, [providerEpisodes, episode, media?.episodes, media?.nextAiringEpisode?.episode, isHindi]);
+
+  const availableSeasons = useMemo(() => {
+    if (!isHindi) return [];
+    const set = new Set<number>();
+    for (const ep of displayEpisodes) {
+      if (typeof ep.season === 'number' && ep.season > 0) set.add(ep.season);
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [isHindi, displayEpisodes]);
+
+  const currentEpSeason = useMemo(() => {
+    const found = displayEpisodes.find((ep) => ep.number === episode);
+    return found?.season ?? availableSeasons[0] ?? null;
+  }, [displayEpisodes, episode, availableSeasons]);
+
+  useEffect(() => {
+    if (availableSeasons.length > 1 && currentEpSeason != null) {
+      setSelectedSeason(currentEpSeason);
+    } else {
+      setSelectedSeason(null);
+    }
+  }, [media?.id, episode, currentEpSeason, availableSeasons.length]);
+
+  const hasSeasonTabs = isHindi && availableSeasons.length > 1;
+  const activeSeason = hasSeasonTabs
+    ? selectedSeason && availableSeasons.includes(selectedSeason)
+      ? selectedSeason
+      : currentEpSeason ?? availableSeasons[0]
+    : null;
+  const visibleEpisodes = useMemo(() => {
+    if (!hasSeasonTabs || activeSeason == null) return displayEpisodes;
+    return displayEpisodes.filter((ep) => ep.season === activeSeason);
+  }, [hasSeasonTabs, activeSeason, displayEpisodes]);
+
+  const activeEpInfo = displayEpisodes.find((ep) => ep.number === episode);
 
   useEffect(() => {
     activeEpRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [episode, displayEpisodes.length]);
+  }, [episode, displayEpisodes.length, activeSeason]);
 
   if (loading || !media) {
     return (
@@ -126,10 +175,20 @@ export function WatchView({
   }
 
   const totalEpisodes = Math.max(episode, displayEpisodes.length || providerTotal);
-  const effectiveSource: CustomStreamSource | null = customSource;
+  const backupEmbedUrl = isHindi ? customSource?.backupEmbedUrl || null : null;
+  const canToggleBackup = Boolean(backupEmbedUrl && customSource?.type !== 'embed');
+  const effectiveSource: CustomStreamSource | null =
+    customSource && useBackupEmbed && backupEmbedUrl
+      ? {
+          ...customSource,
+          url: backupEmbedUrl,
+          type: 'embed',
+          label: 'Anime Type Hindi Direct',
+        }
+      : customSource;
 
   const providerEntry = providerEpisodes?.find((ep) => ep.number === episode);
-  const subAvailable = providerEntry ? providerEntry.hasSub : true;
+  const subAvailable = isHindi ? false : providerEntry ? providerEntry.hasSub : true;
   const dubAvailable = providerEntry ? providerEntry.hasDub : true;
 
   const nextEpisodeNumber = (() => {
@@ -181,16 +240,20 @@ export function WatchView({
               source={effectiveSource}
               initialTime={initialTime}
               audio={audio}
-              subtitles={subtitles}
+              subtitles={isHindi ? [] : subtitles}
               intro={intro}
               subAvailable={subAvailable}
               dubAvailable={dubAvailable}
+              siteMode={siteMode}
               theaterMode={theaterMode}
               autoNext={autoNext}
               hasNextEpisode={nextEpisodeNumber !== null}
-              serverSwitching={serverSwitching}
+              serverSwitching={isHindi ? false : serverSwitching}
               onAudioChange={onAudioChange}
-              onServerChange={onServerChange}
+              onServerChange={isHindi ? undefined : onServerChange}
+              onSwitchToFasterServer={
+                canToggleBackup && !useBackupEmbed ? () => setUseBackupEmbed(true) : undefined
+              }
               onToggleTheater={() => setTheaterMode((p) => !p)}
               onToggleAutoNext={() => setAutoNext((p) => !p)}
               onNextEpisode={() => {
@@ -210,31 +273,33 @@ export function WatchView({
                 <RefreshCw className="h-3.5 w-3.5" />
                 Try again
               </button>
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
-                <span className="text-[10px] font-medium uppercase tracking-wide text-white/45">
-                  Server
-                </span>
-                {STREAM_SERVERS.map((option) => {
-                  const selected = server === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
-                        if (!selected) onServerChange(option.id);
-                      }}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors active:scale-95 ${
-                        selected
-                          ? 'bg-white text-black'
-                          : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
+              {!isHindi && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-white/45">
+                    Server
+                  </span>
+                  {STREAM_SERVERS.map((option) => {
+                    const selected = server === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          if (!selected) onServerChange(option.id);
+                        }}
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors active:scale-95 ${
+                          selected
+                            ? 'bg-white text-black'
+                            : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-3xl bg-black text-white shadow-2xl shadow-black/40 ring-1 ring-white/10">
@@ -246,6 +311,24 @@ export function WatchView({
           )}
 
           {/* Anime Info Panel */}
+          {canToggleBackup && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-black/[0.07] bg-black/[0.03] px-3.5 py-2 text-xs dark:border-white/[0.08] dark:bg-white/[0.04]">
+              <span className="text-[#525B70] dark:text-[#9AA3B5]">
+                {useBackupEmbed ? 'Playing on faster server.' : 'Buffering slowly? Try the faster server.'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setUseBackupEmbed((prev) => !prev)}
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors active:scale-95 ${
+                  useBackupEmbed
+                    ? 'bg-[#0E1117] text-white dark:bg-white dark:text-[#0E1117]'
+                    : 'bg-[#FF5A5F] text-white hover:bg-[#FF7074]'
+                }`}
+              >
+                {useBackupEmbed ? 'Back to Primary Server' : 'Faster Server'}
+              </button>
+            </div>
+          )}
           <div className="glass-panel flex flex-col gap-5 rounded-3xl p-5 sm:flex-row">
             <SafeImage
               src={media.coverImage.extraLarge || media.coverImage.large}
@@ -255,16 +338,22 @@ export function WatchView({
             <div className="min-w-0 space-y-2.5">
               <p className="text-xs font-medium text-[#525B70] tabular-nums dark:text-[#9AA3B5]">
                 {[
-                  media.format,
-                  media.seasonYear,
-                  media.studios[0],
-                  media.averageScore ? `${(media.averageScore / 10).toFixed(1)} / 10` : null,
+                  isHindi ? 'Hindi Dub' : null,
+                  isHindi && media.format === 'TV' ? 'Series' : media.format,
+                  isHindi ? null : media.seasonYear,
+                  isHindi ? null : media.studios[0],
+                  !isHindi && media.averageScore
+                    ? `${(media.averageScore / 10).toFixed(1)} / 10`
+                    : null,
+                  isHindi && media.episodes ? `${media.episodes} episodes` : null,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
               </p>
               <h1 className="font-display text-xl font-bold leading-snug text-[#0E1117] sm:text-2xl dark:text-white">
-                {title} — Episode {episode}
+                {hasSeasonTabs && activeEpInfo?.season && activeEpInfo?.seasonEpisode
+                  ? `${title} — Season ${activeEpInfo.season}, Episode ${activeEpInfo.seasonEpisode}`
+                  : `${title} — Episode ${episode}`}
               </h1>
               {providerEntry && (
                 <p className="text-sm font-medium text-[#0E1117] dark:text-[#E2E6F0]">
@@ -283,9 +372,11 @@ export function WatchView({
                   </>
                 )}
               </p>
-              <p className="text-sm leading-relaxed text-[#0E1117]/85 dark:text-[#E2E6F0]/85">
-                {stripHtml(media.description)}
-              </p>
+              {media.description?.trim() ? (
+                <p className="text-sm leading-relaxed text-[#0E1117]/85 dark:text-[#E2E6F0]/85">
+                  {stripHtml(media.description)}
+                </p>
+              ) : null}
             </div>
           </div>
         </div>
@@ -303,8 +394,41 @@ export function WatchView({
             </div>
             {streamSeries && (
               <p className="mb-3 text-[11px] text-[#525B70] dark:text-[#9AA3B5]">
-                {streamSeries.counts.sub} sub · {streamSeries.counts.dub} dub available
+                {isHindi
+                  ? hasSeasonTabs
+                    ? `${availableSeasons.length} seasons · ${streamSeries.counts.dub || streamSeries.counts.total || 0} episodes in Hindi dub`
+                    : `${streamSeries.counts.dub || streamSeries.counts.total || 0} episodes in Hindi dub`
+                  : `${streamSeries.counts.sub} sub · ${streamSeries.counts.dub} dub available`}
               </p>
+            )}
+
+            {hasSeasonTabs && (
+              <div
+                role="tablist"
+                aria-label="Seasons"
+                className="no-scrollbar mb-3 flex gap-1.5 overflow-x-auto pb-1"
+              >
+                {availableSeasons.map((s) => {
+                  const selected = s === activeSeason;
+                  const count = displayEpisodes.filter((ep) => ep.season === s).length;
+                  return (
+                    <button
+                      key={s}
+                      role="tab"
+                      aria-selected={selected}
+                      type="button"
+                      onClick={() => setSelectedSeason(s)}
+                      className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors active:scale-95 ${
+                        selected
+                          ? 'bg-[#FF5A5F] text-white'
+                          : 'bg-black/[0.06] text-[#525B70] hover:bg-black/[0.1] hover:text-[#0E1117] dark:bg-white/[0.08] dark:text-[#9AA3B5] dark:hover:bg-white/[0.14] dark:hover:text-white'
+                      }`}
+                    >
+                      Season {s} <span className="opacity-75 tabular-nums">({count})</span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
 
             <div
@@ -314,14 +438,23 @@ export function WatchView({
                   : 'mt-3 grid-cols-5 sm:grid-cols-8 md:grid-cols-10 lg:grid-cols-4 xl:grid-cols-5'
               }`}
             >
-              {displayEpisodes.map((ep) => {
+              {visibleEpisodes.map((ep) => {
                 const isActive = ep.number === episode;
                 const isWatched = historyEntry && ep.number < historyEntry.episode;
-                const missingAudio = audio === 'dub' ? !ep.hasDub : !ep.hasSub;
-                const unplayable = !ep.hasSub && !ep.hasDub;
-                const tooltip = `${ep.filler ? 'Filler · ' : ''}Episode ${ep.number}: ${ep.title}${
-                  ep.hasSub ? ' · SUB' : ''
-                }${ep.hasDub ? ' · DUB' : ''}`;
+                const labelNumber = hasSeasonTabs && ep.seasonEpisode ? ep.seasonEpisode : ep.number;
+                const missingAudio = isHindi
+                  ? !ep.hasDub
+                  : audio === 'dub'
+                  ? !ep.hasDub
+                  : !ep.hasSub;
+                const unplayable = isHindi ? !ep.hasDub : !ep.hasSub && !ep.hasDub;
+                const tooltip = `${ep.filler ? 'Filler · ' : ''}${
+                  hasSeasonTabs && ep.season && ep.seasonEpisode
+                    ? `S${ep.season} E${ep.seasonEpisode}`
+                    : `Episode ${ep.number}`
+                }: ${ep.title}${
+                  isHindi ? ' · Hindi Dub' : `${ep.hasSub ? ' · SUB' : ''}${ep.hasDub ? ' · DUB' : ''}`
+                }`;
                 return (
                   <button
                     key={ep.number}
@@ -342,7 +475,7 @@ export function WatchView({
                         : 'bg-black/[0.06] text-[#0E1117] hover:bg-black/[0.11] dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]'
                     }`}
                   >
-                    {ep.number}
+                    {labelNumber}
                   </button>
                 );
               })}

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Play, Search, X } from 'lucide-react';
-import type { AnimeMedia } from '../types/anime';
+import type { AnimeMedia, SiteMode } from '../types/anime';
 import { getDisplayTitle } from '../types/anime';
 import { searchAnime } from '../services/animeApi';
 import { SafeImage } from './SafeImage';
 
 interface SearchOverlayProps {
   open: boolean;
+  siteMode: SiteMode;
   onClose: () => void;
   onSelectAnime: (media: AnimeMedia) => void;
   onPlayAnime: (media: AnimeMedia, episode?: number) => void;
@@ -16,11 +17,13 @@ interface SearchOverlayProps {
 
 export function SearchOverlay({
   open,
+  siteMode,
   onClose,
   onSelectAnime,
   onPlayAnime,
   onOpenDiscover,
 }: SearchOverlayProps) {
+  const isHindi = siteMode === 'hi';
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<AnimeMedia[]>([]);
   const [loading, setLoading] = useState(false);
@@ -48,11 +51,16 @@ export function SearchOverlay({
     let active = true;
     const timer = window.setTimeout(async () => {
       setLoading(true);
-      const data = await searchAnime({
-        q: query.trim(),
-        sort: query.trim() ? 'POPULARITY_DESC' : 'TRENDING_DESC',
-        page: 1,
-      });
+      const data = await searchAnime(
+        {
+          q: query.trim(),
+          format: 'All',
+          genre: 'All',
+          sort: query.trim() ? 'POPULARITY_DESC' : 'TRENDING_DESC',
+          page: 1,
+        },
+        siteMode
+      );
       if (active) {
         setResults(data.items.slice(0, 8));
         setLoading(false);
@@ -62,7 +70,7 @@ export function SearchOverlay({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [query, open]);
+  }, [query, open, siteMode]);
 
   return (
     <AnimatePresence>
@@ -95,7 +103,11 @@ export function SearchOverlay({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search anime titles, genres, or movies..."
+                placeholder={
+                  isHindi
+                    ? 'Search Hindi-dubbed anime titles...'
+                    : 'Search anime titles, genres, or movies...'
+                }
                 className="flex-1 bg-transparent text-sm font-medium text-[#0E1117] placeholder:text-[#525B70]/70 focus:outline-none focus:ring-0 sm:text-base dark:text-white dark:placeholder:text-[#9AA3B5]/70"
               />
               {query ? (
@@ -123,7 +135,11 @@ export function SearchOverlay({
             <div className="no-scrollbar flex-1 overflow-y-auto p-3 sm:p-4">
               <div className="mb-2.5 flex items-center justify-between px-2">
                 <p className="text-xs font-semibold text-[#525B70] dark:text-[#9AA3B5]">
-                  {query.trim() ? 'Search Results' : 'Trending Right Now'}
+                  {query.trim()
+                    ? 'Search Results'
+                    : isHindi
+                    ? 'Trending Hindi Dubs'
+                    : 'Trending Right Now'}
                 </p>
                 <button
                   type="button"
@@ -153,7 +169,11 @@ export function SearchOverlay({
               ) : results.length === 0 ? (
                 <div className="py-12 text-center">
                   <p className="font-display text-sm font-semibold text-[#0E1117] dark:text-white">
-                    No anime matched &ldquo;{query}&rdquo;
+                    {query.trim()
+                      ? `No anime matched “${query}”`
+                      : isHindi
+                      ? 'No Hindi-dubbed titles available right now'
+                      : 'No anime matched'}
                   </p>
                   <p className="mt-1 text-xs text-[#525B70] dark:text-[#9AA3B5]">
                     Try another title or browse genres in Discover.

@@ -3,9 +3,37 @@ import {
   FALLBACK_HOME_CATALOG,
   buildFallbackSchedule,
 } from '../data/fallbackAnime';
-import type { AiringScheduleItem, AnimeMedia, HomeCatalogResponse } from '../types/anime';
+import type { AiringScheduleItem, AnimeMedia, HomeCatalogResponse, SiteMode } from '../types/anime';
 
-export async function fetchHomeCatalog(): Promise<HomeCatalogResponse> {
+const EMPTY_HINDI_CATALOG: HomeCatalogResponse = {
+  trending: [],
+  popular: [],
+  topRated: [],
+  upcoming: [],
+  movies: [],
+  source: 'animetype-hi',
+};
+
+export async function fetchHomeCatalog(mode: SiteMode = 'en'): Promise<HomeCatalogResponse> {
+  if (mode === 'hi') {
+    try {
+      const res = await fetch('/api/hindi/home');
+      if (!res.ok) throw new Error('hindi home api unavailable');
+      const data = (await res.json()) as Partial<HomeCatalogResponse>;
+      if (!data.trending?.length) throw new Error('empty catalog');
+      return {
+        trending: data.trending || [],
+        popular: data.popular || [],
+        topRated: data.topRated || [],
+        upcoming: data.upcoming || [],
+        movies: data.movies || [],
+        source: 'animetype-hi',
+      };
+    } catch {
+      return EMPTY_HINDI_CATALOG;
+    }
+  }
+
   try {
     const res = await fetch('/api/anime/home');
     if (!res.ok) throw new Error('home api unavailable');
@@ -32,19 +60,47 @@ export async function fetchWeeklySchedule(): Promise<{
   }
 }
 
-export async function searchAnime(params: {
-  q?: string;
-  genre?: string;
-  format?: string;
-  season?: string;
-  year?: number | null;
-  sort?: string;
-  page?: number;
-}): Promise<{
+export async function searchAnime(
+  params: {
+    q?: string;
+    genre?: string;
+    format?: string;
+    season?: string;
+    year?: number | null;
+    sort?: string;
+    page?: number;
+  },
+  mode: SiteMode = 'en'
+): Promise<{
   items: AnimeMedia[];
   hasNextPage: boolean;
-  source: 'anilist' | 'fallback';
+  source: 'anilist' | 'fallback' | 'animetype-hi';
 }> {
+  if (mode === 'hi') {
+    try {
+      const search = new URLSearchParams();
+      if (params.q) search.set('q', params.q);
+      if (params.genre && params.genre !== 'All') search.set('genre', params.genre);
+      if (params.format && params.format !== 'All') search.set('format', params.format);
+      if (params.page) search.set('page', String(params.page));
+
+      const res = await fetch(`/api/hindi/search?${search.toString()}`);
+      if (!res.ok) throw new Error('hindi search api unavailable');
+      const data = (await res.json()) as {
+        items: AnimeMedia[];
+        pageInfo?: { hasNextPage?: boolean };
+      };
+      return {
+        items: Array.isArray(data.items) ? data.items : [],
+        hasNextPage: Boolean(data.pageInfo?.hasNextPage),
+        source: 'animetype-hi',
+      };
+    } catch {
+      // Never fall back to the English catalog while Hindi mode is active.
+      return { items: [], hasNextPage: false, source: 'animetype-hi' };
+    }
+  }
+
   try {
     const search = new URLSearchParams();
     if (params.q) search.set('q', params.q);
@@ -84,7 +140,15 @@ export async function searchAnime(params: {
   }
 }
 
-export async function fetchAnimeDetails(id: number): Promise<AnimeMedia> {
+export async function fetchAnimeDetails(id: number, mode: SiteMode = 'en'): Promise<AnimeMedia> {
+  if (mode === 'hi') {
+    const res = await fetch(`/api/hindi/details/${id}`);
+    if (!res.ok) throw new Error('Hindi details api unavailable');
+    const data = (await res.json()) as { media?: AnimeMedia };
+    if (!data.media) throw new Error('Hindi details missing');
+    return data.media;
+  }
+
   const localMatch = FALLBACK_ANIME_LIST.find((item) => item.id === id);
   if (localMatch) {
     return {

@@ -14,6 +14,15 @@ import {
   type StreamAudio,
 } from './server/gogoanime.js';
 import { registerSeoRoutes, type SeoAnimeItem, type SeoDataProvider } from './server/seo.js';
+import {
+  fetchHindiDetails,
+  fetchHindiEpisodeStream,
+  fetchHindiHome,
+  fetchHindiSearch,
+  fetchHindiSeries,
+  fuzzyMatchHindiTitles,
+  stripHindiSeasonSuffix,
+} from './server/hindi.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -271,6 +280,7 @@ export function createApiApp() {
   }
 
   app.use('/api/anime', makeRateLimiter('anime', 90, 60 * 1000));
+  app.use('/api/hindi', makeRateLimiter('hindi', 90, 60 * 1000));
   app.use('/api/stream/series', makeRateLimiter('stream-meta', 45, 60 * 1000));
   app.use('/api/stream/episode', makeRateLimiter('stream-ep', 45, 60 * 1000));
   app.use('/api/stream/hls', makeRateLimiter('hls', 600, 60 * 1000));
@@ -445,9 +455,69 @@ export function createApiApp() {
         pageInfo?: { total: number; hasNextPage: boolean; currentPage: number };
         media?: Record<string, unknown>[];
       };
+      let items = (pageObj?.media || []).map(normalizeMedia);
+      let pageInfo = pageObj?.pageInfo || { total: 0, hasNextPage: false, currentPage: page };
+
+      // Typo-tolerant fallback for English search when AniList returns no matches
+      if (q && page === 1 && items.length === 0) {
+        const base = stripHindiSeasonSuffix(q);
+        if (base && base.toLowerCase() !== q.toLowerCase()) {
+          const retryData = await queryAniList(query, { ...variables, search: base });
+          const retryPage = retryData.Page as {
+            pageInfo?: { total: number; hasNextPage: boolean; currentPage: number };
+            media?: Record<string, unknown>[];
+          };
+          items = (retryPage?.media || []).map(normalizeMedia);
+          if (retryPage?.pageInfo) pageInfo = retryPage.pageInfo;
+        }
+        if (items.length === 0) {
+          let fuzzyPool = getCached('en:fuzzy-pool') as ReturnType<typeof normalizeMedia>[] | null;
+          if (!fuzzyPool) {
+            const popQuery = `
+              query PopularPool($page: Int) {
+                Page(page: $page, perPage: 50) {
+                  media(type: ANIME, sort: [POPULARITY_DESC], isAdult: false) {
+                    ${MEDIA_FIELDS}
+                  }
+                }
+              }
+            `;
+            const [p1, p2] = await Promise.all([
+              queryAniList(popQuery, { page: 1 }),
+              queryAniList(popQuery, { page: 2 }),
+            ]);
+            const seen = new Set<number>();
+            fuzzyPool = [];
+            for (const p of [p1, p2]) {
+              const list = ((p.Page as { media?: Record<string, unknown>[] })?.media || []).map(
+                normalizeMedia
+              );
+              for (const m of list) {
+                if (seen.has(m.id)) continue;
+                seen.add(m.id);
+                fuzzyPool.push(m);
+              }
+            }
+            setCached('en:fuzzy-pool', fuzzyPool, 30 * 60 * 1000);
+          }
+          const filtered = fuzzyPool.filter((m) => {
+            if (safeFormat && m.format !== safeFormat) return false;
+            if (genre && genre !== 'All' && !m.genres.includes(genre)) return false;
+            if (safeSeason && m.season !== safeSeason) return false;
+            if (safeYear && m.seasonYear !== safeYear) return false;
+            return true;
+          });
+          const fuzzy = fuzzyMatchHindiTitles(q, filtered, 12);
+          if (fuzzy.length > 0) {
+            items = fuzzy;
+            pageInfo = { total: fuzzy.length, hasNextPage: false, currentPage: 1 };
+          }
+        }
+      }
+
       const payload = {
-        items: (pageObj?.media || []).map(normalizeMedia),
-        pageInfo: pageObj?.pageInfo || { total: 0, hasNextPage: false, currentPage: page },
+        items,
+        pageInfo,
         source: 'anilist',
       };
       setCached(cacheKey, payload, 5 * 60 * 1000);
@@ -526,6 +596,108 @@ export function createApiApp() {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Unable to fetch anime details',
       });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Hindi-mode catalog + playback endpoints (AnimeSalt + ravok.buzz)
+  // ---------------------------------------------------------------------------
+
+  app.get('/api/hindi/home', async (_req, res) => {
+    try {
+      const payload = await fetchHindiHome();
+      res.json(payload);
+    } catch (err) {
+      sendStreamError(res, err);
+    }
+  });
+
+  app.get('/api/hindi/search', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+    const genre = typeof req.query.genre === 'string' ? req.query.genre.trim().slice(0, 60) : '';
+    const format = typeof req.query.format === 'string' ? req.query.format.trim().slice(0, 20) : '';
+    const pageRaw = Number(req.query.page || 1);
+    const page = Number.isFinite(pageRaw) ? Math.max(1, Math.min(60, Math.floor(pageRaw))) : 1;
+    try {
+      const result = await fetchHindiSearch({ q, genre, format, page });
+      res.json({
+        items: result.items,
+        pageInfo: {
+          hasNextPage: result.hasNextPage,
+          currentPage: page,
+          total: result.items.length,
+        },
+        source: 'animetype-hi',
+      });
+    } catch (err) {
+      sendStreamError(res, err);
+    }
+  });
+
+  app.get('/api/hindi/details/:id', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid anime ID', code: 'invalid_request' });
+      return;
+    }
+    try {
+      const payload = await fetchHindiDetails(id);
+      res.json(payload);
+    } catch (err) {
+      sendStreamError(res, err);
+    }
+  });
+
+  app.get('/api/hindi/series', async (req, res) => {
+    const animeId = Number(req.query.animeId);
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      res.status(400).json({ error: 'Invalid animeId', code: 'invalid_request' });
+      return;
+    }
+    try {
+      const series = await fetchHindiSeries(animeId);
+      const episodes = series.episodes.map((ep) => ({
+        number: ep.number,
+        season: ep.season,
+        seasonEpisode: ep.seasonEpisode,
+        title: ep.title,
+        jpTitle: '',
+        sId: String(ep.number),
+        subSId: null,
+        dubSId: String(ep.number),
+        hasSub: false,
+        hasDub: true,
+        filler: false,
+      }));
+      res.json({
+        animeId,
+        title: series.title,
+        confidence: 100,
+        episodes,
+        counts: { total: episodes.length, sub: 0, dub: episodes.length },
+        source: 'animetype-hi',
+      });
+    } catch (err) {
+      sendStreamError(res, err);
+    }
+  });
+
+  app.get('/api/hindi/episode', async (req, res) => {
+    const animeId = Number(req.query.animeId);
+    const episode = Number(req.query.episode);
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      res.status(400).json({ error: 'Invalid animeId', code: 'invalid_request' });
+      return;
+    }
+    if (!Number.isInteger(episode) || episode <= 0) {
+      res.status(400).json({ error: 'Invalid episode', code: 'invalid_request' });
+      return;
+    }
+    try {
+      const payload = await fetchHindiEpisodeStream(animeId, episode);
+      res.json(payload);
+    } catch (err) {
+      sendStreamError(res, err);
     }
   });
 
@@ -657,9 +829,11 @@ export function createApiApp() {
     }
     const exp = typeof req.query.exp === 'string' ? req.query.exp : undefined;
     const sig = typeof req.query.sig === 'string' ? req.query.sig : undefined;
+    const forceRaw = typeof req.query.force === 'string' ? req.query.force.trim().toLowerCase() : '';
+    const force = /^[a-z0-9-]{2,12}$/.test(forceRaw) ? forceRaw : undefined;
     const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
     try {
-      const asset = await proxyHlsAsset(url, range, exp, sig);
+      const asset = await proxyHlsAsset(url, range, exp, sig, force);
       res.status(asset.status);
       res.setHeader('Content-Type', asset.contentType);
       res.setHeader('Cache-Control', asset.isPlaylist ? 'no-store' : 'public, max-age=3600');

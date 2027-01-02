@@ -16,7 +16,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { CustomStreamSource, StreamAudio, StreamServerId } from '../types/anime';
+import type { CustomStreamSource, SiteMode, StreamAudio, StreamServerId } from '../types/anime';
 import { formatTimecode } from '../services/storage';
 import { STREAM_SERVERS } from '../services/streamApi';
 
@@ -31,12 +31,14 @@ interface CustomPlayerProps {
   intro?: { start: number; end: number } | null;
   subAvailable?: boolean;
   dubAvailable?: boolean;
+  siteMode?: SiteMode;
   theaterMode: boolean;
   autoNext: boolean;
   hasNextEpisode: boolean;
   serverSwitching?: boolean;
   onAudioChange: (audio: StreamAudio) => void;
   onServerChange?: (server: StreamServerId) => void;
+  onSwitchToFasterServer?: () => void;
   onToggleTheater: () => void;
   onToggleAutoNext: () => void;
   onNextEpisode: () => void;
@@ -98,12 +100,14 @@ export function CustomPlayer({
   intro = null,
   subAvailable = true,
   dubAvailable = true,
+  siteMode = 'en',
   theaterMode,
   autoNext,
   hasNextEpisode,
   serverSwitching = false,
   onAudioChange,
   onServerChange,
+  onSwitchToFasterServer,
   onToggleTheater,
   onToggleAutoNext,
   onNextEpisode,
@@ -121,6 +125,7 @@ export function CustomPlayer({
   const [containerHeight, setContainerHeight] = useState(0);
 
   const kind = detectStreamKind(source.url, source.type);
+  const isHindi = siteMode === 'hi';
   const selectedServer: StreamServerId = source.server?.requested ?? 'auto';
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -251,9 +256,16 @@ export function CustomPlayer({
           const hls = new HlsLib({
             enableWorker: true,
             lowLatencyMode: false,
+            startLevel: 0,
+            capLevelToPlayerSize: true,
+            maxBufferLength: 30,
+            maxMaxBufferLength: 60,
+            backBufferLength: 30,
             manifestLoadingTimeOut: 20000,
             manifestLoadingMaxRetry: 2,
-            fragLoadingMaxRetry: 3,
+            fragLoadingTimeOut: 25000,
+            fragLoadingMaxRetry: 4,
+            fragLoadingRetryDelay: 1000,
           });
           hlsRef.current = hls;
           hls.loadSource(source.url);
@@ -348,7 +360,7 @@ export function CustomPlayer({
     }
     const timer = window.setTimeout(() => {
       setBufferSlow(true);
-    }, 6500);
+    }, 10000);
     return () => window.clearTimeout(timer);
   }, [isBuffering, errorMsg, source.url, selectedServer]);
 
@@ -614,6 +626,7 @@ export function CustomPlayer({
             className="h-full w-full border-0"
             allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
             allowFullScreen
+            referrerPolicy="no-referrer"
             sandbox="allow-scripts allow-same-origin allow-presentation allow-forms"
           />
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between bg-gradient-to-b from-black/75 to-transparent p-4">
@@ -731,11 +744,24 @@ export function CustomPlayer({
                       className="pointer-events-auto flex max-w-sm flex-col items-center gap-2 rounded-2xl border border-white/15 bg-black/75 px-4 py-3 text-center text-white shadow-xl backdrop-blur-md"
                     >
                       <p className="text-xs font-medium leading-snug text-white/95">
-                        {hasSwitchedServer
+                        {isHindi
+                          ? onSwitchToFasterServer
+                            ? 'Buffering slowly — switch to faster server.'
+                            : 'Buffering slowly — please wait a moment.'
+                          : hasSwitchedServer
                           ? 'Still buffering — try changing VPN, your ISP is blocking our server.'
                           : 'Buffering slowly — try a different server.'}
                       </p>
-                      {onServerChange && (
+                      {isHindi && onSwitchToFasterServer && (
+                        <button
+                          type="button"
+                          onClick={onSwitchToFasterServer}
+                          className="rounded-full bg-[#FF5A5F] px-3.5 py-1.5 text-[11px] font-semibold text-white transition-transform hover:bg-[#FF7074] active:scale-95"
+                        >
+                          Switch to Faster Server
+                        </button>
+                      )}
+                      {!isHindi && onServerChange && (
                         <div className="flex flex-wrap items-center justify-center gap-1.5">
                           {STREAM_SERVERS.filter((option) => option.id !== 'auto').map((option) => {
                             const selected = selectedServer === option.id;
@@ -835,7 +861,7 @@ export function CustomPlayer({
                 <RotateCcw className="h-3.5 w-3.5" />
                 Try again
               </button>
-              {onServerChange && (
+              {!isHindi && onServerChange && (
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
                   <span className="text-[10px] font-medium uppercase tracking-wide text-white/45">
                     Server
@@ -884,35 +910,41 @@ export function CustomPlayer({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
-                  <div className="flex items-center rounded-full bg-white/15 p-0.5 backdrop-blur-md">
-                    {(['sub', 'dub'] as StreamAudio[]).map((track) => {
-                      const unavailable = track === 'sub' ? !subAvailable : !dubAvailable;
-                      return (
-                        <button
-                          key={track}
-                          type="button"
-                          disabled={unavailable}
-                          title={
-                            unavailable
-                              ? `${track.toUpperCase()} is not available for this episode`
-                              : undefined
-                          }
-                          onClick={() => {
-                            if (!unavailable && audio !== track) onAudioChange(track);
-                          }}
-                          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase transition-colors ${
-                            unavailable
-                              ? 'cursor-not-allowed text-white/30'
-                              : audio === track
-                              ? 'bg-white text-black'
-                              : 'text-white/80 hover:text-white'
-                          }`}
-                        >
-                          {track}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {isHindi ? (
+                    <div className="flex items-center rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+                      Hindi Dub
+                    </div>
+                  ) : (
+                    <div className="flex items-center rounded-full bg-white/15 p-0.5 backdrop-blur-md">
+                      {(['sub', 'dub'] as StreamAudio[]).map((track) => {
+                        const unavailable = track === 'sub' ? !subAvailable : !dubAvailable;
+                        return (
+                          <button
+                            key={track}
+                            type="button"
+                            disabled={unavailable}
+                            title={
+                              unavailable
+                                ? `${track.toUpperCase()} is not available for this episode`
+                                : undefined
+                            }
+                            onClick={() => {
+                              if (!unavailable && audio !== track) onAudioChange(track);
+                            }}
+                            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase transition-colors ${
+                              unavailable
+                                ? 'cursor-not-allowed text-white/30'
+                                : audio === track
+                                ? 'bg-white text-black'
+                                : 'text-white/80 hover:text-white'
+                            }`}
+                          >
+                            {track}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </motion.div>
             )}
@@ -1160,55 +1192,57 @@ export function CustomPlayer({
             }}
             className="no-scrollbar absolute bottom-[3.75rem] right-3 z-40 w-64 overflow-y-auto rounded-2xl border border-white/15 bg-[#12141c]/95 p-3.5 text-xs text-white shadow-2xl backdrop-blur-2xl sm:right-4"
           >
-            <div className="mb-3">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <p className="font-medium text-white/60">Server</p>
-                {serverSwitching && (
-                  <span className="flex items-center gap-1 text-[10px] text-[#FF7074]">
-                    <span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border border-[#FF7074]/40 border-t-[#FF7074]" />
-                    Switching
-                  </span>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-1">
-                {STREAM_SERVERS.map((option) => {
-                  const selected = selectedServer === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      title={option.hint}
-                      aria-pressed={selected}
-                      disabled={!onServerChange}
-                      onClick={() => {
-                        if (!selected && onServerChange) onServerChange(option.id);
-                      }}
-                      className={`min-w-0 rounded-lg px-2 py-1.5 text-left transition-colors active:scale-95 ${
-                        selected
-                          ? 'bg-[#FF5A5F] text-white'
-                          : 'bg-white/10 text-white/80 hover:bg-white/20'
-                      }`}
-                    >
-                      <span className="block truncate text-[11px] font-medium">
-                        {option.label}
-                      </span>
-                      <span
-                        className={`block truncate text-[10px] ${
-                          selected ? 'text-white/80' : 'text-white/45'
+            {!isHindi && (
+              <div className="mb-3">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <p className="font-medium text-white/60">Server</p>
+                  {serverSwitching && (
+                    <span className="flex items-center gap-1 text-[10px] text-[#FF7074]">
+                      <span className="inline-block h-2.5 w-2.5 animate-spin rounded-full border border-[#FF7074]/40 border-t-[#FF7074]" />
+                      Switching
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {STREAM_SERVERS.map((option) => {
+                    const selected = selectedServer === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        title={option.hint}
+                        aria-pressed={selected}
+                        disabled={!onServerChange}
+                        onClick={() => {
+                          if (!selected && onServerChange) onServerChange(option.id);
+                        }}
+                        className={`min-w-0 rounded-lg px-2 py-1.5 text-left transition-colors active:scale-95 ${
+                          selected
+                            ? 'bg-[#FF5A5F] text-white'
+                            : 'bg-white/10 text-white/80 hover:bg-white/20'
                         }`}
                       >
-                        {selected && source.server && option.id === 'auto'
-                          ? `Using ${source.server.label}`
-                          : option.hint}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span className="block truncate text-[11px] font-medium">
+                          {option.label}
+                        </span>
+                        <span
+                          className={`block truncate text-[10px] ${
+                            selected ? 'text-white/80' : 'text-white/45'
+                          }`}
+                        >
+                          {selected && source.server && option.id === 'auto'
+                            ? `Using ${source.server.label}`
+                            : option.hint}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-1.5 text-[10px] leading-snug text-white/40">
+                  Switch servers if playback buffers or stalls.
+                </p>
               </div>
-              <p className="mt-1.5 text-[10px] leading-snug text-white/40">
-                Switch servers if playback buffers or stalls.
-              </p>
-            </div>
+            )}
 
             <div className="mb-3">
               <p className="mb-1.5 font-medium text-white/60">Speed</p>

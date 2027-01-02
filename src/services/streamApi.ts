@@ -1,4 +1,4 @@
-import type { StreamServerId, StreamServerInfo } from '../types/anime';
+import type { SiteMode, StreamServerId, StreamServerInfo } from '../types/anime';
 
 export type { StreamServerId, StreamServerInfo };
 
@@ -24,6 +24,8 @@ export function streamServerLabel(id: StreamServerId): string {
 
 export interface StreamEpisode {
   number: number;
+  season?: number;
+  seasonEpisode?: number;
   title: string;
   jpTitle: string;
   sId: string;
@@ -68,6 +70,7 @@ export interface EpisodeStreamResponse {
     audio: StreamAudio;
     updatedAt: number;
   };
+  backupEmbedUrl?: string | null;
   subtitles: StreamSubtitleTrack[];
   intro: { start: number; end: number } | null;
   outro: { start: number; end: number } | null;
@@ -112,7 +115,27 @@ async function requestJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   return payload;
 }
 
-export function streamErrorMessage(err: unknown): string {
+export function streamErrorMessage(err: unknown, mode: SiteMode = 'en'): string {
+  if (mode === 'hi') {
+    if (err instanceof StreamApiError) {
+      switch (err.code) {
+        case 'not_found':
+          return 'This anime is not available in the Hindi catalog yet.';
+        case 'episode_not_found':
+        case 'episode_unavailable':
+          return err.message || 'This episode is not available in Hindi dub yet.';
+        case 'dub_unavailable':
+          return err.message || 'Hindi dub audio is not available for this episode.';
+        case 'network_error':
+          return 'Could not reach the streaming server. Check that the dev server is running and try again.';
+        default:
+          return err.message || 'Unable to load this Hindi stream right now.';
+      }
+    }
+    if (err instanceof Error) return err.message;
+    return 'Unable to load this Hindi stream right now.';
+  }
+
   if (err instanceof StreamApiError) {
     switch (err.code) {
       case 'not_found':
@@ -134,8 +157,13 @@ export function streamErrorMessage(err: unknown): string {
   return 'Unable to load this stream right now.';
 }
 
-export async function fetchStreamSeries(animeId: number, signal?: AbortSignal): Promise<StreamSeries> {
-  return requestJson<StreamSeries>(`/api/stream/series?animeId=${encodeURIComponent(String(animeId))}`, signal);
+export async function fetchStreamSeries(
+  animeId: number,
+  signal?: AbortSignal,
+  mode: SiteMode = 'en'
+): Promise<StreamSeries> {
+  const base = mode === 'hi' ? '/api/hindi/series' : '/api/stream/series';
+  return requestJson<StreamSeries>(`${base}?animeId=${encodeURIComponent(String(animeId))}`, signal);
 }
 
 export async function fetchEpisodeStream(
@@ -143,8 +171,16 @@ export async function fetchEpisodeStream(
   episode: number,
   audio: StreamAudio,
   server: StreamServerId = 'auto',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  mode: SiteMode = 'en'
 ): Promise<EpisodeStreamResponse> {
+  if (mode === 'hi') {
+    const params = new URLSearchParams({
+      animeId: String(animeId),
+      episode: String(episode),
+    });
+    return requestJson<EpisodeStreamResponse>(`/api/hindi/episode?${params.toString()}`, signal);
+  }
   const params = new URLSearchParams({
     animeId: String(animeId),
     episode: String(episode),

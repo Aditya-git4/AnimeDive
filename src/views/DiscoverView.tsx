@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Search, X } from 'lucide-react';
-import { ANIME_GENRES, type AnimeMedia, type WatchHistoryEntry } from '../types/anime';
+import {
+  ANIME_GENRES,
+  HINDI_GENRES,
+  type AnimeMedia,
+  type SiteMode,
+  type WatchHistoryEntry,
+} from '../types/anime';
 import { searchAnime } from '../services/animeApi';
 import { AnimeCard } from '../components/AnimeCard';
 import { CardRowSkeleton } from '../components/Skeletons';
@@ -8,6 +14,7 @@ import { CardRowSkeleton } from '../components/Skeletons';
 interface DiscoverViewProps {
   history: WatchHistoryEntry[];
   watchlist: number[];
+  siteMode: SiteMode;
   initialGenre?: string;
   initialSeason?: string | null;
   initialYear?: number | null;
@@ -18,10 +25,12 @@ interface DiscoverViewProps {
 }
 
 const FORMATS = ['All', 'TV', 'MOVIE', 'OVA', 'ONA'];
+const HINDI_FORMATS = ['All', 'TV', 'MOVIE'];
 
 export function DiscoverView({
   history,
   watchlist,
+  siteMode,
   initialGenre = 'All',
   initialSeason = null,
   initialYear = null,
@@ -30,6 +39,9 @@ export function DiscoverView({
   onPlayAnime,
   onToggleSave,
 }: DiscoverViewProps) {
+  const isHindi = siteMode === 'hi';
+  const formats = isHindi ? HINDI_FORMATS : FORMATS;
+  const genres = isHindi ? HINDI_GENRES : ANIME_GENRES;
   const [query, setQuery] = useState('');
   const [genre, setGenre] = useState(initialGenre);
   const [season, setSeason] = useState<string | null>(initialSeason);
@@ -69,15 +81,18 @@ export function DiscoverView({
     let active = true;
     const timer = window.setTimeout(async () => {
       setLoading(true);
-      const data = await searchAnime({
-        q: query,
-        genre,
-        format,
-        season: season || undefined,
-        year,
-        sort,
-        page: 1,
-      });
+      const data = await searchAnime(
+        {
+          q: query,
+          genre,
+          format,
+          season: isHindi ? undefined : season || undefined,
+          year: isHindi ? null : year,
+          sort: isHindi ? undefined : sort,
+          page: 1,
+        },
+        siteMode
+      );
       if (active) {
         setResults(data.items);
         setHasNextPage(data.hasNextPage);
@@ -89,20 +104,23 @@ export function DiscoverView({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [query, genre, format, season, year, sort]);
+  }, [query, genre, format, season, year, sort, siteMode, isHindi]);
 
   const handleLoadMore = async () => {
     setLoadingMore(true);
     const nextPage = page + 1;
-    const data = await searchAnime({
-      q: query,
-      genre,
-      format,
-      season: season || undefined,
-      year,
-      sort,
-      page: nextPage,
-    });
+    const data = await searchAnime(
+      {
+        q: query,
+        genre,
+        format,
+        season: isHindi ? undefined : season || undefined,
+        year: isHindi ? null : year,
+        sort: isHindi ? undefined : sort,
+        page: nextPage,
+      },
+      siteMode
+    );
     setResults((prev) => {
       const seen = new Set(prev.map((m) => m.id));
       return [...prev, ...data.items.filter((m) => !seen.has(m.id))];
@@ -113,7 +131,7 @@ export function DiscoverView({
   };
 
   const seasonLabel =
-    season && year
+    !isHindi && season && year
       ? `${season.charAt(0) + season.slice(1).toLowerCase()} ${year}`
       : null;
 
@@ -125,11 +143,19 @@ export function DiscoverView({
             {seasonLabel
               ? `${seasonLabel} Anime`
               : genre !== 'All'
-              ? `${genre} Anime`
+              ? isHindi
+                ? `${genre} Hindi Dub Anime`
+                : `${genre} Anime`
+              : isHindi
+              ? 'Discover Hindi Dub Anime'
               : 'Discover Anime'}
           </h1>
           <p className="text-sm text-[#525B70] dark:text-[#9AA3B5]">
-            {seasonLabel
+            {isHindi
+              ? genre !== 'All'
+                ? `Hindi-dubbed ${genre} series and movies streaming now.`
+                : 'Explore the full catalog of Hindi-dubbed anime series and movies.'
+              : seasonLabel
               ? `Seasonal anime releases for ${seasonLabel}.`
               : genre !== 'All'
               ? `Popular and top-rated ${genre} anime series and movies.`
@@ -158,7 +184,11 @@ export function DiscoverView({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search titles, franchises, or genres..."
+              placeholder={
+                isHindi
+                  ? 'Search Hindi-dubbed anime titles...'
+                  : 'Search titles, franchises, or genres...'
+              }
               className="min-h-[44px] w-full rounded-2xl border border-black/10 bg-white/75 pl-10 pr-10 text-sm text-[#0E1117] placeholder:text-[#525B70]/70 transition-colors focus:border-black/25 focus:outline-none dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:placeholder:text-[#9AA3B5]/70 dark:focus:border-white/25"
             />
             {query && (
@@ -173,22 +203,24 @@ export function DiscoverView({
             )}
           </div>
 
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            aria-label="Sort results"
-            className="min-h-[44px] rounded-2xl border border-black/10 bg-white/75 px-4 text-xs font-semibold text-[#0E1117] transition-colors focus:border-black/25 focus:outline-none dark:border-white/10 dark:bg-[#181B25] dark:text-white dark:focus:border-white/25"
-          >
-            <option value="POPULARITY_DESC">Most Popular</option>
-            <option value="TRENDING_DESC">Trending</option>
-            <option value="SCORE_DESC">Highest Rated</option>
-            <option value="START_DATE_DESC">Newest Releases</option>
-          </select>
+          {!isHindi && (
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              aria-label="Sort results"
+              className="min-h-[44px] rounded-2xl border border-black/10 bg-white/75 px-4 text-xs font-semibold text-[#0E1117] transition-colors focus:border-black/25 focus:outline-none dark:border-white/10 dark:bg-[#181B25] dark:text-white dark:focus:border-white/25"
+            >
+              <option value="POPULARITY_DESC">Most Popular</option>
+              <option value="TRENDING_DESC">Trending</option>
+              <option value="SCORE_DESC">Highest Rated</option>
+              <option value="START_DATE_DESC">Newest Releases</option>
+            </select>
+          )}
         </div>
 
         {/* Format tabs */}
         <div className="flex flex-wrap items-center gap-2">
-          {FORMATS.map((fmt) => (
+          {formats.map((fmt) => (
             <button
               key={fmt}
               type="button"
@@ -199,14 +231,14 @@ export function DiscoverView({
                   : 'bg-black/[0.05] text-[#525B70] hover:text-[#0E1117] dark:bg-white/[0.06] dark:text-[#9AA3B5] dark:hover:text-white'
               }`}
             >
-              {fmt === 'MOVIE' ? 'Movies' : fmt}
+              {fmt === 'MOVIE' ? 'Movies' : isHindi && fmt === 'TV' ? 'Series' : fmt}
             </button>
           ))}
         </div>
 
         {/* Genre swipe bar */}
         <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-          {['All', ...ANIME_GENRES].map((g) => (
+          {['All', ...genres].map((g) => (
             <button
               key={g}
               type="button"
@@ -229,7 +261,7 @@ export function DiscoverView({
       ) : results.length === 0 ? (
         <div className="glass-panel flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
           <p className="font-display text-lg font-semibold text-[#0E1117] dark:text-white">
-            No matching anime found
+            {isHindi ? 'No Hindi-dubbed anime found' : 'No matching anime found'}
           </p>
           <p className="mt-1 text-sm text-[#525B70] dark:text-[#9AA3B5]">
             Try clearing your search term or switching genre filters.

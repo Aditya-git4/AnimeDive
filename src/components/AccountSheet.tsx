@@ -11,11 +11,18 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { ANIME_GENRES, type ThemeMode, type UserProfile } from '../types/anime';
+import {
+  ANIME_GENRES,
+  HINDI_GENRES,
+  type SiteMode,
+  type ThemeMode,
+  type UserProfile,
+} from '../types/anime';
 import { BrandIcon } from './BrandIcon';
 
 interface AccountSheetProps {
   open: boolean;
+  siteMode: SiteMode;
   onClose: () => void;
   user: UserProfile;
   isCloudSignedIn: boolean;
@@ -36,6 +43,7 @@ interface AccountSheetProps {
 
 export function AccountSheet({
   open,
+  siteMode,
   onClose,
   user,
   isCloudSignedIn,
@@ -58,6 +66,8 @@ export function AccountSheet({
   const [draftInterests, setDraftInterests] = useState<string[]>(user.interests);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const isHindi = siteMode === 'hi';
+  const genres = isHindi ? HINDI_GENRES : ANIME_GENRES;
 
   const toggleInterest = (genre: string) => {
     const base = mode === 'profile' ? user.interests : draftInterests;
@@ -129,12 +139,14 @@ export function AccountSheet({
                     {isCloudSignedIn ? (
                       <>
                         <Cloud className="h-3 w-3 text-[#FF5A5F]" />
-                        Synced across devices
+                        {isHindi ? 'Hindi mode · synced across devices' : 'Synced across devices'}
                       </>
                     ) : user.isGuest ? (
-                      'Stored locally on this device'
+                      isHindi ? 'Hindi mode · stored locally on this device' : 'Stored locally on this device'
                     ) : (
-                      'Local profile · Sign in to sync'
+                      isHindi
+                        ? 'Hindi mode · local profile · sign in to sync'
+                        : 'Local profile · Sign in to sync'
                     )}
                   </p>
                 </div>
@@ -210,11 +222,11 @@ export function AccountSheet({
                       Your Interests
                     </p>
                     <span className="text-xs text-[#525B70] dark:text-[#9AA3B5]">
-                      Powers top homepage picks
+                      {isHindi ? 'Powers Hindi-dub homepage picks' : 'Powers top homepage picks'}
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {ANIME_GENRES.map((genre) => {
+                    {genres.map((genre) => {
                       const active = user.interests.includes(genre);
                       return (
                         <button
@@ -240,7 +252,9 @@ export function AccountSheet({
                     Portable Watch Data
                   </p>
                   <p className="mb-3 text-xs text-[#525B70] dark:text-[#9AA3B5]">
-                    Export or restore your watch history, watchlist, and interests anytime.
+                    {isHindi
+                      ? 'Export or restore your Hindi-mode watch history, watchlist, and interests anytime.'
+                      : 'Export or restore your watch history, watchlist, and interests anytime.'}
                   </p>
                   <div className="flex flex-wrap gap-2.5">
                     <button
@@ -282,7 +296,9 @@ export function AccountSheet({
                     Cloud Sync
                   </p>
                   <p className="text-xs text-[#525B70] dark:text-[#9AA3B5]">
-                    Sign in with Google to sync your watch history, resume timestamps, watchlist, and interests across devices.
+                    {isHindi
+                      ? 'Sign in with Google to sync your Hindi-mode watch history, resume timestamps, watchlist, and interests across devices. This stays separate from English mode.'
+                      : 'Sign in with Google to sync your watch history, resume timestamps, watchlist, and interests across devices.'}
                   </p>
 
                   {isCloudSignedIn ? (

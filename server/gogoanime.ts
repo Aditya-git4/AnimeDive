@@ -33,7 +33,7 @@ const JSON_HEADERS = {
 export type StreamAudio = 'sub' | 'dub';
 
 export type StreamServerId = 'auto' | 'megaplay' | 'megaplay-backup' | 'animehub';
-export type ActiveStreamServerId = Exclude<StreamServerId, 'auto'>;
+export type ActiveStreamServerId = Exclude<StreamServerId, 'auto'> | 'animetype-hi';
 
 export const STREAM_SERVER_IDS: readonly StreamServerId[] = [
   'auto',
@@ -50,6 +50,7 @@ const STREAM_SERVER_LABELS: Record<ActiveStreamServerId, string> = {
   megaplay: 'Anime Type Server 1',
   'megaplay-backup': 'Anime Type Server 2',
   animehub: 'Anime Type Server 3',
+  'animetype-hi': 'Anime Type Hindi',
 };
 
 export type StreamErrorCode =
@@ -1651,7 +1652,7 @@ export async function fetchSubtitle(
 // HLS proxy (playlists, segments, keys)
 // ---------------------------------------------------------------------------
 
-function registerStreamUrl(rawUrl: string): void {
+export function registerStreamUrl(rawUrl: string): void {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol === 'https:') streamHostAllowList.add(parsed.hostname.toLowerCase());
@@ -1660,10 +1661,14 @@ function registerStreamUrl(rawUrl: string): void {
   }
 }
 
-export function proxiedHlsUrl(url: string): string {
+export function proxiedHlsUrl(url: string, opts: { forceAudio?: string } = {}): string {
   const exp = Date.now() + 2 * 60 * 60 * 1000;
   const sig = computeProxySignature(url, exp);
-  return `/api/stream/hls?url=${encodeURIComponent(url)}&exp=${exp}&sig=${encodeURIComponent(sig)}`;
+  const force =
+    opts.forceAudio && /^[a-z0-9-]{2,12}$/i.test(opts.forceAudio)
+      ? `&force=${encodeURIComponent(opts.forceAudio.toLowerCase())}`
+      : '';
+  return `/api/stream/hls?url=${encodeURIComponent(url)}&exp=${exp}&sig=${encodeURIComponent(sig)}${force}`;
 }
 
 function isAllowedStreamUrl(rawUrl: string): boolean {
@@ -1705,6 +1710,83 @@ export function rewriteHlsPlaylist(text: string, baseUrl: string): string {
       }
     })
     .join('\n');
+}
+
+/**
+ * Force a single audio language in an HLS master playlist.
+ *
+ * Keeps only `#EXT-X-MEDIA:TYPE=AUDIO` renditions whose LANGUAGE matches the requested
+ * language, marks the kept rendition DEFAULT=YES/AUTOSELECT=YES, and points every
+ * `#EXT-X-STREAM-INF` AUDIO group at the kept rendition's group. If the playlist has no
+ * matching language rendition (or no stream variants) the original text is returned so
+ * playback can still fall back to the provider's default audio.
+ */
+export function forceHlsAudioLanguage(text: string, language: string): string {
+  const want = language.trim().toLowerCase();
+  if (!want) return text;
+  const lines = text.split(/\r?\n/);
+
+  const parseAudioLine = (line: string): { group: string | null; language: string | null } | null => {
+    if (!line.startsWith('#EXT-X-MEDIA:')) return null;
+    if (!/(^|,|\:)TYPE=AUDIO(,|$)/i.test(line.slice('#EXT-X-MEDIA:'.length))) return null;
+    const group = line.match(/(?:^|[:,])GROUP-ID="([^"]*)"/i)?.[1] ?? null;
+    const lang = line.match(/(?:^|[:,])LANGUAGE="([^"]*)"/i)?.[1] ?? null;
+    return { group, language: lang };
+  };
+
+  let keptGroup: string | null = null;
+  for (const line of lines) {
+    const info = parseAudioLine(line);
+    if (info && info.language && info.language.trim().toLowerCase() === want) {
+      keptGroup = info.group;
+      break;
+    }
+  }
+  if (keptGroup === null) return text;
+
+  const variantAudioGroups = new Set<string>();
+  for (const line of lines) {
+    if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+    const m = line.match(/(?:^|[:,])AUDIO="([^"]+)"/i);
+    if (m) variantAudioGroups.add(m[1]);
+  }
+  if (variantAudioGroups.size === 0) return text;
+  // If variants reference a different audio group id, remap the kept Hindi rendition
+  // into the first referenced group so hls.js can always resolve it.
+  const targetGroup = variantAudioGroups.has(keptGroup)
+    ? keptGroup
+    : Array.from(variantAudioGroups)[0];
+
+  const setAttr = (line: string, key: string, value: string): string =>
+    line.replace(new RegExp(`([,:])${key}=[^,]*`, 'i'), `$1${key}=${value}`);
+
+  const out: string[] = [];
+  let keptAny = false;
+  for (const line of lines) {
+    const audio = parseAudioLine(line);
+    if (audio) {
+      if (audio.language && audio.language.trim().toLowerCase() === want) {
+        let next = line;
+        if (audio.group !== targetGroup) {
+          next = next.replace(/([:,])GROUP-ID="[^"]*"/i, `$1GROUP-ID="${targetGroup}"`);
+        }
+        next = setAttr(next, 'DEFAULT', 'YES');
+        next = setAttr(next, 'AUTOSELECT', 'YES');
+        out.push(next);
+        keptAny = true;
+      }
+      continue;
+    }
+    if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      out.push(
+        line.replace(/([:,])AUDIO="[^"]*"/i, `$1AUDIO="${targetGroup}"`)
+      );
+      continue;
+    }
+    out.push(line);
+  }
+  if (!keptAny) return text;
+  return out.join('\n');
 }
 
 export interface ProxiedHlsAsset {
@@ -1762,7 +1844,8 @@ export async function proxyHlsAsset(
   url: string,
   rangeHeader?: string,
   exp?: string,
-  sig?: string
+  sig?: string,
+  forceAudio?: string
 ): Promise<ProxiedHlsAsset> {
   if (!isSafeExternalUrl(url)) {
     throw new StreamError('invalid_request', 'Blocked unsafe stream URL', 403);
@@ -1790,7 +1873,11 @@ export async function proxyHlsAsset(
       .replace(/^\uFEFF/, '')
       .trimStart();
     if (head.startsWith('#EXTM3U')) {
-      const rewritten = rewriteHlsPlaylist(upstream.buffer.toString('utf8'), url);
+      let playlistText = upstream.buffer.toString('utf8');
+      if (forceAudio && /^[a-z0-9-]{2,12}$/i.test(forceAudio)) {
+        playlistText = forceHlsAudioLanguage(playlistText, forceAudio);
+      }
+      const rewritten = rewriteHlsPlaylist(playlistText, url);
       return {
         status: 200,
         body: Buffer.from(rewritten, 'utf8'),
@@ -1825,4 +1912,5 @@ export const __internals = {
   isPrivateOrLocalHost,
   isSafeExternalUrl,
   safeFetchWithRedirects,
+  forceHlsAudioLanguage,
 };

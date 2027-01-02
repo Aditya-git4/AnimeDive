@@ -10,16 +10,19 @@ import {
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   ANIME_GENRES,
+  HINDI_GENRES,
   type AiringScheduleItem,
   type AnimeMedia,
   type AppView,
   type CustomStreamSource,
   type HomeCatalogResponse,
+  type SiteMode,
   type StreamAudio,
   type ThemeMode,
   type UserProfile,
   type WatchHistoryEntry,
   getDisplayTitle,
+  slugifyGenre,
 } from './types/anime';
 import {
   fetchAnimeDetails,
@@ -39,16 +42,19 @@ import {
 } from './services/streamApi';
 import {
   type UserDataBundle,
+  applySiteMode,
   createAccountProfile,
   exportPortableBackup,
   loadAccounts,
   loadActiveProfile,
+  loadSiteMode,
   loadStreamServer,
   loadTheme,
   loadUserData,
   parsePortableBackup,
   removeWatchHistoryItem,
   saveActiveProfile,
+  saveSiteMode,
   saveStreamServer,
   saveTheme,
   saveUserData,
@@ -95,26 +101,19 @@ interface ParsedRoute {
   year?: number | null;
 }
 
-function slugifySimple(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-function parseRoute(pathname: string): ParsedRoute {
+function parseRoute(pathname: string, mode: SiteMode = 'en'): ParsedRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/discover') return { view: 'discover', genre: 'All', season: null, year: null };
   const genreMatch = clean.match(/^\/genre\/([^/]+)$/);
   if (genreMatch) {
-    const slug = slugifySimple(decodeURIComponent(genreMatch[1]));
-    const matched = ANIME_GENRES.find((g) => slugifySimple(g) === slug);
+    const slug = slugifyGenre(decodeURIComponent(genreMatch[1]));
+    const genreList = mode === 'hi' ? HINDI_GENRES : ANIME_GENRES;
+    const matched = genreList.find((g) => slugifyGenre(g) === slug);
     return { view: 'discover', genre: matched || 'All', season: null, year: null };
   }
   const seasonMatch = clean.match(/^\/season\/(winter|spring|summer|fall)-(\d{4})$/i);
   if (seasonMatch) {
+    if (mode === 'hi') return { view: 'discover', genre: 'All', season: null, year: null };
     return {
       view: 'discover',
       genre: 'All',
@@ -122,7 +121,8 @@ function parseRoute(pathname: string): ParsedRoute {
       year: Number(seasonMatch[2]),
     };
   }
-  if (clean === '/schedule') return { view: 'schedule' };
+  // Schedule is an English-mode-only view; Hindi mode never exposes it.
+  if (clean === '/schedule') return mode === 'hi' ? { view: 'home' } : { view: 'schedule' };
   if (clean === '/history') return { view: 'history' };
   const animeMatch = clean.match(/^\/anime\/([^/]+)$/);
   if (animeMatch) {
@@ -150,7 +150,13 @@ function buildRoutePath(view: AppView, animeId?: number, episode?: number): stri
 }
 
 export default function App() {
-  const initialRoute = useMemo(() => parseRoute(window.location.pathname), []);
+  const [siteMode, setSiteMode] = useState<SiteMode>(() => loadSiteMode());
+  const initialRoute = useMemo(
+    () => parseRoute(window.location.pathname, siteMode),
+    // Initial route is parsed once using the persisted mode at boot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
   const [prevView, setPrevView] = useState<AppView>('home');
@@ -170,10 +176,12 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Active profile (Cloud Google user OR Guest/local profile)
-  const [user, setUser] = useState<UserProfile>(() => loadActiveProfile());
-  const [accounts, setAccounts] = useState<UserProfile[]>(() => loadAccounts());
-  const [userData, setUserData] = useState<UserDataBundle>(() => loadUserData(loadActiveProfile().id));
+  // Active profile (Cloud Google user OR Guest/local profile), scoped per site mode
+  const [user, setUser] = useState<UserProfile>(() => loadActiveProfile(siteMode));
+  const [accounts, setAccounts] = useState<UserProfile[]>(() => loadAccounts(siteMode));
+  const [userData, setUserData] = useState<UserDataBundle>(() =>
+    loadUserData(user.id, siteMode)
+  );
 
   // Throttle cloud progress saves (>= 8s unless paused/completed)
   const lastCloudProgressWriteRef = useRef<number>(0);
@@ -195,8 +203,10 @@ export default function App() {
   const [signInPromptTrigger, setSignInPromptTrigger] = useState(0);
   const [signInPromptMsg, setSignInPromptMsg] = useState<string | null>(null);
 
-  // Streaming provider state (gogoanime.com.by -> MegaPlay HLS)
-  const [watchAudio, setWatchAudio] = useState<StreamAudio>('sub');
+  // Streaming provider state (gogoanime.com.by -> MegaPlay HLS / AnimeSalt -> Ravok HLS)
+  const [watchAudio, setWatchAudio] = useState<StreamAudio>(() =>
+    siteMode === 'hi' ? 'dub' : 'sub'
+  );
   const [streamSource, setStreamSource] = useState<CustomStreamSource | null>(null);
   const [streamContext, setStreamContext] = useState<{
     animeId: number;
@@ -216,7 +226,7 @@ export default function App() {
     audio: StreamAudio;
   } | null>(null);
   const [streamReloadNonce, setStreamReloadNonce] = useState(0);
-  const [watchServer, setWatchServer] = useState<StreamServerId>(() => loadStreamServer());
+  const [watchServer, setWatchServer] = useState<StreamServerId>(() => loadStreamServer(siteMode));
   const [streamSwitching, setStreamSwitching] = useState(false);
   const streamRequestRef = useRef(0);
   // Last request that actually produced the source currently on screen.
@@ -235,10 +245,10 @@ export default function App() {
     }, 2400);
   }, []);
 
-  // Remember the preferred stream server across episodes and sessions.
+  // Remember the preferred stream server across episodes and sessions (per mode).
   useEffect(() => {
-    saveStreamServer(watchServer);
-  }, [watchServer]);
+    saveStreamServer(watchServer, siteMode);
+  }, [watchServer, siteMode]);
 
   const handleServerChange = useCallback((server: StreamServerId) => {
     setWatchServer(server);
@@ -248,6 +258,11 @@ export default function App() {
   useEffect(() => {
     saveTheme(theme);
   }, [theme]);
+
+  // Apply Hindi/English mode attribute on <html> (drives theme tokens + overrides).
+  useEffect(() => {
+    applySiteMode(siteMode);
+  }, [siteMode]);
 
   // Global Cmd/Ctrl+K or '/' shortcut to open Search
   useEffect(() => {
@@ -274,8 +289,10 @@ export default function App() {
     });
   }, []);
 
-  // Subscribe to Firebase Auth state changes
+  // Subscribe to Firebase Auth state changes. Re-subscribes when the site mode
+  // changes so the matching cloud namespace (users vs hindiUsers) is loaded.
   useEffect(() => {
+    let cancelled = false;
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
       setAuthReady(true);
@@ -283,65 +300,84 @@ export default function App() {
       if (fbUser && fbUser.email) {
         try {
           const initialTheme = loadTheme();
-          const initialInterests = loadActiveProfile().interests;
-          const profileDoc = await ensureCloudUserProfile({
-            uid: fbUser.uid,
-            displayName: fbUser.displayName || fbUser.email.split('@')[0] || 'Anime Fan',
-            email: fbUser.email,
-            interests: initialInterests.length ? initialInterests : ['Action', 'Sci-Fi', 'Fantasy'],
-            theme: initialTheme,
-          });
+          const initialInterests = loadActiveProfile(siteMode).interests;
+          const profileDoc = await ensureCloudUserProfile(
+            {
+              uid: fbUser.uid,
+              displayName: fbUser.displayName || fbUser.email.split('@')[0] || 'Anime Fan',
+              email: fbUser.email,
+              interests: initialInterests.length
+                ? initialInterests
+                : ['Action', 'Sci-Fi', 'Fantasy'],
+              theme: initialTheme,
+            },
+            siteMode
+          );
+          if (cancelled) return;
           setUser({
             id: fbUser.uid,
             name: profileDoc.displayName,
             isGuest: false,
-            avatarColor: '#ff5a5f',
+            avatarColor: siteMode === 'hi' ? '#e2761b' : '#ff5a5f',
             useMascotAvatar: true,
             interests: profileDoc.interests,
             createdAt: Date.now(),
           });
           setTheme(profileDoc.theme);
-          const cloudBundle = await loadCloudUserData(fbUser.uid);
+          const cloudBundle = await loadCloudUserData(fbUser.uid, siteMode);
+          if (cancelled) return;
           setUserData(cloudBundle);
         } catch (err) {
+          if (cancelled) return;
           console.error('Cloud profile sync failed:', err);
           showToast('Cloud sync unavailable — using local data.');
         }
       }
     });
-    return unsubscribe;
-  }, [showToast]);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [showToast, siteMode]);
 
-  // Persist local data when NOT using Firebase cloud user
+  // Persist local data when NOT using Firebase cloud user (scoped per mode)
   useEffect(() => {
     if (!firebaseUser) {
-      saveUserData(user.id, userData);
+      saveUserData(user.id, userData, siteMode);
     }
-  }, [firebaseUser, user.id, userData]);
+  }, [firebaseUser, user.id, userData, siteMode]);
 
-  // Fetch initial home catalog and weekly schedule
+  // Fetch home catalog (and weekly schedule in English mode only)
   useEffect(() => {
     let mounted = true;
-    fetchHomeCatalog().then((data) => {
+    setCatalog(null);
+    setCatalogLoading(true);
+    fetchHomeCatalog(siteMode).then((data) => {
       if (mounted) {
         setCatalog(data);
         setCatalogLoading(false);
       }
     });
-    fetchWeeklySchedule().then((data) => {
-      if (mounted) {
-        setSchedule(data.schedule);
-        setScheduleLoading(false);
-      }
-    });
+    if (siteMode === 'hi') {
+      setSchedule([]);
+      setScheduleLoading(false);
+    } else {
+      setScheduleLoading(true);
+      fetchWeeklySchedule().then((data) => {
+        if (mounted) {
+          setSchedule(data.schedule);
+          setScheduleLoading(false);
+        }
+      });
+    }
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [siteMode]);
 
-  // Open anime detail sheet directly when visiting /anime/:slug
+  // Open anime detail sheet directly when visiting /anime/:slug (English SEO route)
   useEffect(() => {
-    if (!initialRoute.animeSlug) return;
+    if (!initialRoute.animeSlug || siteMode !== 'en') return;
     let cancelled = false;
     fetch(`/api/anime/by-slug/${encodeURIComponent(initialRoute.animeSlug)}`)
       .then((res) => (res.ok ? res.json() : null))
@@ -363,7 +399,7 @@ export default function App() {
     let cancelled = false;
     setWatchLoading(true);
     setWatchEpisode(initialRoute.episode || 1);
-    fetchAnimeDetails(initialRoute.animeId)
+    fetchAnimeDetails(initialRoute.animeId, siteMode)
       .then((detailed) => {
         if (cancelled) return;
         setWatchMedia(detailed);
@@ -393,7 +429,7 @@ export default function App() {
   // Support browser Back / Forward navigation
   useEffect(() => {
     const onPopState = () => {
-      const route = parseRoute(window.location.pathname);
+      const route = parseRoute(window.location.pathname, siteMode);
       setActiveView(route.view);
       if (route.view === 'discover') {
         setDiscoverFilters({
@@ -407,7 +443,7 @@ export default function App() {
         setWatchEpisode(nextEp);
         if (watchMedia?.id !== route.animeId) {
           setWatchLoading(true);
-          fetchAnimeDetails(route.animeId)
+          fetchAnimeDetails(route.animeId, siteMode)
             .then((detailed) => {
               setWatchMedia(detailed);
               setWatchLoading(false);
@@ -422,37 +458,46 @@ export default function App() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [watchMedia?.id]);
+  }, [watchMedia?.id, siteMode]);
 
-  const navigate = useCallback((next: AppView) => {
-    setActiveView((current) => {
-      if (current !== 'watch') setPrevView(current);
-      return next;
-    });
-    if (next === 'discover') {
-      setDiscoverFilters({ genre: 'All', season: null, year: null });
-    }
-    const targetPath = buildRoutePath(next);
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({}, '', targetPath);
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const navigate = useCallback(
+    (requested: AppView) => {
+      const next: AppView =
+        siteMode === 'hi' && requested === 'schedule' ? 'home' : requested;
+      setActiveView((current) => {
+        if (current !== 'watch') setPrevView(current);
+        return next;
+      });
+      if (next === 'discover') {
+        setDiscoverFilters({ genre: 'All', season: null, year: null });
+      }
+      const targetPath = buildRoutePath(next);
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [siteMode]
+  );
 
   const handleDiscoverFilterChange = useCallback(
     (filters: { genre: string; season: string | null; year: number | null }) => {
-      setDiscoverFilters(filters);
+      const nextFilters =
+        siteMode === 'hi'
+          ? { genre: filters.genre, season: null, year: null }
+          : filters;
+      setDiscoverFilters(nextFilters);
       let targetPath = '/discover';
-      if (filters.season && filters.year) {
-        targetPath = `/season/${filters.season.toLowerCase()}-${filters.year}`;
-      } else if (filters.genre && filters.genre !== 'All') {
-        targetPath = `/genre/${slugifySimple(filters.genre)}`;
+      if (nextFilters.season && nextFilters.year) {
+        targetPath = `/season/${nextFilters.season.toLowerCase()}-${nextFilters.year}`;
+      } else if (nextFilters.genre && nextFilters.genre !== 'All') {
+        targetPath = `/genre/${slugifyGenre(nextFilters.genre)}`;
       }
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
     },
-    []
+    [siteMode]
   );
 
   const allKnownMedia = useMemo(() => {
@@ -480,31 +525,84 @@ export default function App() {
       .filter((m): m is AnimeMedia => Boolean(m));
   }, [userData.watchlist, allKnownMedia]);
 
+  // Switch between English and Hindi modes. All state is scoped per mode so the
+  // two catalogs, profiles, histories, watchlists and stream prefs stay separate.
+  const handleToggleSiteMode = useCallback(() => {
+    const nextMode: SiteMode = siteMode === 'en' ? 'hi' : 'en';
+    // Invalidate any in-flight stream resolution from the previous mode.
+    streamRequestRef.current += 1;
+    activeStreamRef.current = null;
+    saveSiteMode(nextMode);
+    setSiteMode(nextMode);
+
+    // Reset to Home so no English/Hindi catalog items leak across modes.
+    setActiveView('home');
+    setPrevView('home');
+    setDiscoverFilters({ genre: 'All', season: null, year: null });
+    setAccountOpen(false);
+    setSearchOpen(false);
+    setSelectedAnime(null);
+    setWatchMedia(null);
+    setWatchEpisode(1);
+    setWatchLoading(false);
+    setCatalog(null);
+    setCatalogLoading(true);
+    setSchedule([]);
+    setScheduleLoading(nextMode === 'en');
+    setStreamSource(null);
+    setStreamContext(null);
+    setStreamSeries(null);
+    setStreamSubtitles([]);
+    setStreamIntro(null);
+    setStreamError(null);
+    setStreamLoading(false);
+    setStreamSwitching(false);
+    setWatchAudio(nextMode === 'hi' ? 'dub' : 'sub');
+    lastCloudProgressWriteRef.current = 0;
+
+    // Load mode-scoped local profile and data immediately (matching a fresh boot).
+    const profile = loadActiveProfile(nextMode);
+    setUser(profile);
+    setAccounts(loadAccounts(nextMode));
+    setUserData(loadUserData(profile.id, nextMode));
+    setWatchServer(loadStreamServer(nextMode));
+
+    if (window.location.pathname !== '/') {
+      window.history.replaceState({}, '', '/');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [siteMode]);
+
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
       if (authReady && firebaseUser) {
-        void updateCloudUserPrefs(firebaseUser.uid, { theme: next }).catch(() => {});
+        void updateCloudUserPrefs(firebaseUser.uid, { theme: next }, siteMode).catch(() => {});
       }
       return next;
     });
-  }, [authReady, firebaseUser]);
+  }, [authReady, firebaseUser, siteMode]);
 
   const handleToggleSave = useCallback(
     (media: AnimeMedia) => {
       if (user.isGuest) {
-        setSignInPromptMsg('Sign in to bookmark your favorite anime!');
+        setSignInPromptMsg(
+          siteMode === 'hi'
+            ? 'Sign in to bookmark this Hindi-dub anime!'
+            : 'Sign in to bookmark your favorite anime!'
+        );
         setSignInPromptTrigger((n) => n + 1);
         return;
       }
       const willSave = !userData.watchlist.includes(media.id);
       setUserData((prev) => toggleWatchlistItem(prev, media.id));
-      showToast(willSave ? 'Saved to watchlist' : 'Removed from watchlist');
+      const savedLabel = siteMode === 'hi' ? 'Hindi watchlist' : 'watchlist';
+      showToast(willSave ? `Saved to ${savedLabel}` : 'Removed from watchlist');
       if (authReady && firebaseUser) {
-        void setCloudWatchlistItem(firebaseUser.uid, media, willSave).catch(() => {});
+        void setCloudWatchlistItem(firebaseUser.uid, media, willSave, siteMode).catch(() => {});
       }
     },
-    [user.isGuest, userData.watchlist, showToast, authReady, firebaseUser]
+    [user.isGuest, userData.watchlist, showToast, authReady, firebaseUser, siteMode]
   );
 
   const handlePlayAnime = useCallback(
@@ -521,15 +619,22 @@ export default function App() {
         window.history.pushState({}, '', targetPath);
       }
       const historyEntry = userData.history.find((h) => h.animeId === media.id);
-      setWatchAudio(historyEntry?.audio === 'dub' ? 'dub' : 'sub');
+      setWatchAudio(
+        siteMode === 'hi' ? 'dub' : historyEntry?.audio === 'dub' ? 'dub' : 'sub'
+      );
       setStreamReloadNonce((n) => n + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
 
-      const detailed = await fetchAnimeDetails(media.id);
-      setWatchMedia(detailed);
-      setWatchLoading(false);
+      try {
+        const detailed = await fetchAnimeDetails(media.id, siteMode);
+        setWatchMedia(detailed);
+      } catch {
+        // Keep the list item we already have if details couldn't be fetched.
+      } finally {
+        setWatchLoading(false);
+      }
     },
-    [activeView, prevView, userData.history]
+    [activeView, prevView, userData.history, siteMode]
   );
 
   // Load the provider's series mapping (episode list, sub/dub availability) for the watch view.
@@ -538,7 +643,7 @@ export default function App() {
     const animeId = watchMedia.id;
     let cancelled = false;
     setStreamSeries(null);
-    fetchStreamSeries(animeId)
+    fetchStreamSeries(animeId, undefined, siteMode)
       .then((series) => {
         if (!cancelled) setStreamSeries(series);
       })
@@ -548,26 +653,29 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeView, watchMedia?.id]);
+  }, [activeView, watchMedia?.id, siteMode]);
 
   // Resolve the actual playable stream whenever the anime, episode, audio track or
   // selected server changes.
   useEffect(() => {
     if (activeView !== 'watch' || !watchMedia) return;
     const animeId = watchMedia.id;
+    // Hindi mode always plays the Hindi dub from the single AnimeSalt source.
+    const effectiveAudio: StreamAudio = siteMode === 'hi' ? 'dub' : watchAudio;
+    const requestedServer: StreamServerId = siteMode === 'hi' ? 'auto' : watchServer;
     const active = activeStreamRef.current;
     const sameContent = Boolean(
       active &&
         active.animeId === animeId &&
         active.episode === watchEpisode &&
-        active.audio === watchAudio
+        active.audio === effectiveAudio
     );
     // Nothing changed since this stream was resolved (e.g. a failed server switch
     // restored the previous selection): keep the player that is already on screen.
     if (
       sameContent &&
       active &&
-      active.requestedServer === watchServer &&
+      active.requestedServer === requestedServer &&
       active.reloadNonce === streamReloadNonce
     ) {
       setStreamSwitching(false);
@@ -576,7 +684,8 @@ export default function App() {
     }
     // A server switch keeps the current player mounted so playback position survives;
     // the new source replaces it once it resolves.
-    const isServerSwitch = sameContent && active?.reloadNonce === streamReloadNonce;
+    const isServerSwitch =
+      siteMode === 'en' && sameContent && active?.reloadNonce === streamReloadNonce;
     const requestId = ++streamRequestRef.current;
     const controller = new AbortController();
     setStreamLoading(true);
@@ -602,19 +711,33 @@ export default function App() {
           data = await fetchEpisodeStream(
             animeId,
             watchEpisode,
-            watchAudio,
-            watchServer,
-            controller.signal
+            effectiveAudio,
+            requestedServer,
+            controller.signal,
+            siteMode
           );
         } catch (err) {
-          if (!isServerSwitch && err instanceof StreamApiError && err.code === 'dub_unavailable' && watchAudio === 'dub') {
+          // Never auto-switch audio tracks in Hindi mode: it is Hindi-dub-only.
+          if (
+            siteMode === 'en' &&
+            !isServerSwitch &&
+            err instanceof StreamApiError &&
+            err.code === 'dub_unavailable' &&
+            effectiveAudio === 'dub'
+          ) {
             if (requestId !== streamRequestRef.current) return;
             showToast('Dub is not available for this episode — switching to sub.');
             setStreamLoading(false);
             setWatchAudio('sub');
             return;
           }
-          if (!isServerSwitch && err instanceof StreamApiError && err.code === 'sub_unavailable' && watchAudio === 'sub') {
+          if (
+            siteMode === 'en' &&
+            !isServerSwitch &&
+            err instanceof StreamApiError &&
+            err.code === 'sub_unavailable' &&
+            effectiveAudio === 'sub'
+          ) {
             if (requestId !== streamRequestRef.current) return;
             showToast('Sub is not available for this episode — switching to dub.');
             setStreamLoading(false);
@@ -627,8 +750,8 @@ export default function App() {
         activeStreamRef.current = {
           animeId,
           episode: watchEpisode,
-          audio: watchAudio,
-          requestedServer: watchServer,
+          audio: effectiveAudio,
+          requestedServer,
           reloadNonce: streamReloadNonce,
         };
         setStreamSource({
@@ -638,6 +761,7 @@ export default function App() {
           audio: data.source.audio,
           updatedAt: data.source.updatedAt || Date.now(),
           server: data.server,
+          backupEmbedUrl: data.backupEmbedUrl || null,
         });
         // Browsers can only render WebVTT tracks; ASS/SRT tracks and thumbnails are ignored.
         const vttTracks = data.subtitles.filter(
@@ -655,7 +779,7 @@ export default function App() {
           }))
         );
         setStreamIntro(data.intro);
-        setStreamContext({ animeId, episode: watchEpisode, audio: watchAudio });
+        setStreamContext({ animeId, episode: watchEpisode, audio: effectiveAudio });
         setStreamLoading(false);
         setStreamSwitching(false);
         setStreamError(null);
@@ -678,10 +802,10 @@ export default function App() {
         }
         activeStreamRef.current = null;
         setStreamError({
-          message: streamErrorMessage(err),
+          message: streamErrorMessage(err, siteMode),
           animeId,
           episode: watchEpisode,
-          audio: watchAudio,
+          audio: effectiveAudio,
         });
         setStreamLoading(false);
         setStreamSwitching(false);
@@ -689,7 +813,16 @@ export default function App() {
     };
     void run();
     return () => controller.abort();
-  }, [activeView, watchMedia?.id, watchEpisode, watchAudio, watchServer, streamReloadNonce, showToast]);
+  }, [
+    activeView,
+    watchMedia?.id,
+    watchEpisode,
+    watchAudio,
+    watchServer,
+    streamReloadNonce,
+    showToast,
+    siteMode,
+  ]);
 
   const handlePlayHistory = useCallback(
     (entry: WatchHistoryEntry) => {
@@ -742,11 +875,11 @@ export default function App() {
         const now = Date.now();
         if (completed || now - lastCloudProgressWriteRef.current >= 8000) {
           lastCloudProgressWriteRef.current = now;
-          void saveCloudWatchHistory(firebaseUser.uid, entry).catch(() => {});
+          void saveCloudWatchHistory(firebaseUser.uid, entry, siteMode).catch(() => {});
         }
       }
     },
-    [user.isGuest, watchMedia, watchEpisode, authReady, firebaseUser]
+    [user.isGuest, watchMedia, watchEpisode, authReady, firebaseUser, siteMode]
   );
 
   const handleGoogleSignIn = async () => {
@@ -782,9 +915,9 @@ export default function App() {
     setAuthBusy(true);
     try {
       await signOut(auth);
-      const guest = switchToGuest();
+      const guest = switchToGuest(siteMode);
       setUser(guest);
-      setUserData(loadUserData(guest.id));
+      setUserData(loadUserData(guest.id, siteMode));
       showToast('Signed out to Guest Mode');
     } finally {
       setAuthBusy(false);
@@ -792,43 +925,43 @@ export default function App() {
   };
 
   const handleSwitchAccount = (profile: UserProfile) => {
-    saveActiveProfile(profile);
+    saveActiveProfile(profile, siteMode);
     setUser(profile);
-    setUserData(loadUserData(profile.id));
+    setUserData(loadUserData(profile.id, siteMode));
     showToast(`Signed in as ${profile.name}`);
   };
 
   const handleCreateAccount = (name: string, interests: string[]) => {
-    const profile = createAccountProfile(name, interests);
-    setAccounts(loadAccounts());
+    const profile = createAccountProfile(name, interests, siteMode);
+    setAccounts(loadAccounts(siteMode));
     setUser(profile);
-    setUserData(loadUserData(profile.id));
+    setUserData(loadUserData(profile.id, siteMode));
     showToast(`Welcome, ${profile.name}`);
   };
 
   const handleSwitchGuest = () => {
-    const guest = switchToGuest();
+    const guest = switchToGuest(siteMode);
     setUser(guest);
-    setUserData(loadUserData(guest.id));
+    setUserData(loadUserData(guest.id, siteMode));
     showToast('Switched to Guest Mode');
   };
 
   const handleUpdateInterests = (interests: string[]) => {
     if (authReady && firebaseUser) {
       setUser((prev) => ({ ...prev, interests }));
-      void updateCloudUserPrefs(firebaseUser.uid, { interests }).catch(() => {});
+      void updateCloudUserPrefs(firebaseUser.uid, { interests }, siteMode).catch(() => {});
       return;
     }
-    const updated = updateProfileInterests(user, interests);
+    const updated = updateProfileInterests(user, interests, siteMode);
     setUser(updated);
-    setAccounts(loadAccounts());
+    setAccounts(loadAccounts(siteMode));
   };
 
   const handleRemoveHistory = (animeId: number) => {
     setUserData((prev) => removeWatchHistoryItem(prev, animeId));
     showToast('Removed from history');
     if (authReady && firebaseUser) {
-      void deleteCloudWatchHistory(firebaseUser.uid, animeId).catch(() => {});
+      void deleteCloudWatchHistory(firebaseUser.uid, animeId, siteMode).catch(() => {});
     }
   };
 
@@ -838,18 +971,20 @@ export default function App() {
     showToast('Watch history cleared');
     if (authReady && firebaseUser) {
       ids.forEach((id) => {
-        void deleteCloudWatchHistory(firebaseUser.uid, id).catch(() => {});
+        void deleteCloudWatchHistory(firebaseUser.uid, id, siteMode).catch(() => {});
       });
     }
   };
 
   const handleExportData = () => {
-    const content = exportPortableBackup(user, userData);
+    const content = exportPortableBackup(user, userData, siteMode);
     const blob = new Blob([content], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `anime-type-backup-${user.name.toLowerCase().replace(/\s+/g, '-')}.json`;
+    a.download = `anime-type-${siteMode === 'hi' ? 'hindi-' : ''}backup-${user.name
+      .toLowerCase()
+      .replace(/\s+/g, '-')}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Backup exported');
@@ -858,6 +993,15 @@ export default function App() {
   const handleImportData = (jsonText: string): boolean => {
     const parsed = parsePortableBackup(jsonText);
     if (!parsed) return false;
+    // Keep English and Hindi backups separate because their numeric IDs can collide.
+    if (parsed.mode && parsed.mode !== siteMode) {
+      showToast(
+        parsed.mode === 'hi'
+          ? 'Switch to Hindi mode to restore this backup.'
+          : 'Switch to English mode to restore this backup.'
+      );
+      return false;
+    }
     setUserData(parsed.data);
     if (parsed.profile?.interests?.length) {
       handleUpdateInterests(parsed.profile.interests);
@@ -865,6 +1009,14 @@ export default function App() {
     showToast('Backup restored');
     return true;
   };
+
+  const activeAudio: StreamAudio = siteMode === 'hi' ? 'dub' : watchAudio;
+  const handleAudioChange = useCallback(
+    (next: StreamAudio) => {
+      setWatchAudio(siteMode === 'hi' ? 'dub' : next);
+    },
+    [siteMode]
+  );
 
   const currentWatchHistory = watchMedia
     ? userData.history.find((h) => h.animeId === watchMedia.id)
@@ -880,7 +1032,7 @@ export default function App() {
       watchMedia &&
       streamContext.animeId === watchMedia.id &&
       streamContext.episode === watchEpisode &&
-      streamContext.audio === watchAudio
+      streamContext.audio === activeAudio
   );
   const activeStreamSource = streamContextMatches ? streamSource : null;
   const activeStreamSeries =
@@ -890,7 +1042,7 @@ export default function App() {
     watchMedia &&
     streamError.animeId === watchMedia.id &&
     streamError.episode === watchEpisode &&
-    streamError.audio === watchAudio
+    streamError.audio === activeAudio
       ? streamError.message
       : null;
 
@@ -903,6 +1055,8 @@ export default function App() {
           activeView={activeView}
           onNavigate={navigate}
           user={user}
+          siteMode={siteMode}
+          onToggleSiteMode={handleToggleSiteMode}
           onOpenAccount={() => setAccountOpen(true)}
           onOpenSearch={() => setSearchOpen(true)}
         />
@@ -926,6 +1080,7 @@ export default function App() {
                 <HomeView
                   catalog={catalog}
                   loading={catalogLoading}
+                  siteMode={siteMode}
                   user={user}
                   history={userData.history}
                   watchlist={userData.watchlist}
@@ -949,6 +1104,7 @@ export default function App() {
                   <DiscoverView
                     history={userData.history}
                     watchlist={userData.watchlist}
+                    siteMode={siteMode}
                     initialGenre={discoverFilters.genre}
                     initialSeason={discoverFilters.season}
                     initialYear={discoverFilters.year}
@@ -960,7 +1116,7 @@ export default function App() {
                 </Suspense>
               )}
 
-              {activeView === 'schedule' && (
+              {activeView === 'schedule' && siteMode === 'en' && (
                 <Suspense
                   fallback={
                     <div className="flex min-h-[40vh] items-center justify-center">
@@ -1004,6 +1160,7 @@ export default function App() {
                 >
                   <WatchView
                     media={watchMedia}
+                    siteMode={siteMode}
                     episode={watchEpisode}
                     loading={watchLoading}
                     historyEntry={currentWatchHistory}
@@ -1015,13 +1172,13 @@ export default function App() {
                     }
                     streamError={activeStreamError}
                     streamSeries={activeStreamSeries}
-                    audio={watchAudio}
+                    audio={activeAudio}
                     server={watchServer}
                     serverSwitching={streamSwitching}
                     isSaved={watchMedia ? userData.watchlist.includes(watchMedia.id) : false}
                     onBack={() => navigate(prevView)}
                     onEpisodeChange={setWatchEpisode}
-                    onAudioChange={setWatchAudio}
+                    onAudioChange={handleAudioChange}
                     onServerChange={handleServerChange}
                     onRetryStream={() => setStreamReloadNonce((n) => n + 1)}
                     onProgress={handleProgress}
@@ -1058,13 +1215,15 @@ export default function App() {
               >
                 Discover
               </button>
-              <button
-                type="button"
-                onClick={() => navigate('schedule')}
-                className="hover:text-[#0E1117] dark:hover:text-white"
-              >
-                Schedule
-              </button>
+              {siteMode === 'en' && (
+                <button
+                  type="button"
+                  onClick={() => navigate('schedule')}
+                  className="hover:text-[#0E1117] dark:hover:text-white"
+                >
+                  Schedule
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setAccountOpen(true)}
@@ -1078,6 +1237,7 @@ export default function App() {
 
         <SearchOverlay
           open={searchOpen}
+          siteMode={siteMode}
           onClose={() => setSearchOpen(false)}
           onSelectAnime={setSelectedAnime}
           onPlayAnime={handlePlayAnime}
@@ -1085,7 +1245,9 @@ export default function App() {
         />
 
         <AccountSheet
+          key={siteMode}
           open={accountOpen}
+          siteMode={siteMode}
           onClose={() => setAccountOpen(false)}
           user={user}
           isCloudSignedIn={Boolean(firebaseUser)}
@@ -1106,6 +1268,7 @@ export default function App() {
 
         <AnimeDetailSheet
           media={selectedAnime}
+          siteMode={siteMode}
           onClose={() => setSelectedAnime(null)}
           onWatch={handlePlayAnime}
           isSaved={selectedAnime ? userData.watchlist.includes(selectedAnime.id) : false}

@@ -14,11 +14,12 @@ import { HERO_BACKDROP_PATH, BRAND_LOGO_PATH } from '../data/fallbackAnime';
 import type {
   AnimeMedia,
   HomeCatalogResponse,
+  SiteMode,
   UserProfile,
   WatchHistoryEntry,
 } from '../types/anime';
 import { getDisplayTitle, stripHtml } from '../types/anime';
-import { searchAnime } from '../services/animeApi';
+import { fetchAnimeDetails, searchAnime } from '../services/animeApi';
 import { buildTasteProfile, computeRecommendations } from '../services/recommendations';
 import { formatCountdown, formatTimecode } from '../services/storage';
 import { AnimeCard } from '../components/AnimeCard';
@@ -29,6 +30,7 @@ import { CardRowSkeleton, HeroSkeleton } from '../components/Skeletons';
 interface HomeViewProps {
   catalog: HomeCatalogResponse | null;
   loading: boolean;
+  siteMode: SiteMode;
   user: UserProfile;
   history: WatchHistoryEntry[];
   watchlist: number[];
@@ -45,6 +47,7 @@ const SLIDE_DURATION_MS = 7500;
 export function HomeView({
   catalog,
   loading,
+  siteMode,
   user,
   history,
   watchlist,
@@ -127,11 +130,14 @@ export function HomeView({
   }, [user, history, watchlist, knownMediaMap]);
 
   // Pull a fresh supplemental pool for the user's top genre when it shifts (signed-in users only)
+  const isHindi = siteMode === 'hi';
+
   useEffect(() => {
-    if (user.isGuest || !primaryTasteGenre || lastFetchedGenreRef.current === primaryTasteGenre) return;
-    lastFetchedGenreRef.current = primaryTasteGenre;
+    const tasteKey = `${siteMode}:${primaryTasteGenre}`;
+    if (user.isGuest || !primaryTasteGenre || lastFetchedGenreRef.current === tasteKey) return;
+    lastFetchedGenreRef.current = tasteKey;
     let cancelled = false;
-    searchAnime({ genre: primaryTasteGenre, sort: 'TRENDING_DESC', page: 1 })
+    searchAnime({ genre: primaryTasteGenre, sort: 'TRENDING_DESC', page: 1 }, siteMode)
       .then((res) => {
         if (!cancelled && res.items.length > 0) {
           setExtraPool(res.items);
@@ -143,7 +149,7 @@ export function HomeView({
     return () => {
       cancelled = true;
     };
-  }, [primaryTasteGenre]);
+  }, [primaryTasteGenre, siteMode, user.isGuest]);
 
   // Personalized recommendations refreshed by watch history, watch time, watchlist & interests
   const recommendedResult = useMemo(() => {
@@ -174,7 +180,7 @@ export function HomeView({
     const targetGenre = primaryTasteGenre;
     if (targetGenre) {
       const nextPage = (refreshSeed % 3) + 1;
-      searchAnime({ genre: targetGenre, sort: 'TRENDING_DESC', page: nextPage })
+      searchAnime({ genre: targetGenre, sort: 'TRENDING_DESC', page: nextPage }, siteMode)
         .then((res) => {
           if (res.items.length > 0) {
             setExtraPool((prev) => {
@@ -201,6 +207,48 @@ export function HomeView({
 
   const rankingList =
     catalog ? (rankTab === 'trending' ? catalog.trending : catalog.topRated).slice(0, 8) : [];
+
+  const [heroDescriptions, setHeroDescriptions] = useState<Record<number, string>>({});
+  const [heroDescLoading, setHeroDescLoading] = useState(false);
+
+  useEffect(() => {
+    setHeroDescriptions({});
+  }, [siteMode]);
+
+  useEffect(() => {
+    if (!activeHero || activeHero.description?.trim()) {
+      setHeroDescLoading(false);
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(heroDescriptions, activeHero.id)) {
+      setHeroDescLoading(false);
+      return;
+    }
+    let active = true;
+    const id = activeHero.id;
+    setHeroDescLoading(true);
+    fetchAnimeDetails(id, siteMode)
+      .then((full) => {
+        if (!active) return;
+        setHeroDescriptions((prev) => ({
+          ...prev,
+          [id]: full?.description ? full.description : '',
+        }));
+      })
+      .catch(() => {
+        if (!active) return;
+        setHeroDescriptions((prev) => ({ ...prev, [id]: '' }));
+      })
+      .finally(() => {
+        if (active) setHeroDescLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeHero?.id, activeHero?.description, siteMode, heroDescriptions]);
+
+  const activeHeroDescription =
+    activeHero?.description?.trim() || (activeHero ? heroDescriptions[activeHero.id] : '') || '';
 
   return (
     <div className="space-y-10 pb-10 sm:space-y-12">
@@ -269,7 +317,9 @@ export function HomeView({
                       transition={{ duration: 0.38, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
                       className="text-xs font-semibold tracking-wide text-[#FF7074] tabular-nums sm:text-[13px]"
                     >
-                      <span>#{heroIdx + 1} Trending</span>
+                      <span>
+                        #{heroIdx + 1} {isHindi ? 'Trending in Hindi' : 'Trending'}
+                      </span>
                       {activeHero.format && (
                         <>
                           <span className="mx-2 text-white/45" aria-hidden="true">·</span>
@@ -324,14 +374,21 @@ export function HomeView({
                     )}
 
                     {/* Synopsis */}
-                    <motion.p
-                      initial={{ opacity: 0, y: 14 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.4, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                      className="mt-3 line-clamp-2 max-w-xl text-sm leading-relaxed text-white/85 sm:line-clamp-3 sm:text-[15px]"
-                    >
-                      {stripHtml(activeHero.description)}
-                    </motion.p>
+                    {heroDescLoading && !activeHeroDescription ? (
+                      <div className="mt-3 max-w-xl space-y-2" aria-label="Loading synopsis">
+                        <div className="h-3.5 w-full animate-pulse rounded bg-white/15" />
+                        <div className="h-3.5 w-4/5 animate-pulse rounded bg-white/15" />
+                      </div>
+                    ) : activeHeroDescription ? (
+                      <motion.p
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.4, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                        className="mt-3 line-clamp-2 max-w-xl text-sm leading-relaxed text-white/85 sm:line-clamp-3 sm:text-[15px]"
+                      >
+                        {stripHtml(activeHeroDescription)}
+                      </motion.p>
+                    ) : null}
 
                     {/* Action Controls */}
                     <motion.div
@@ -353,7 +410,13 @@ export function HomeView({
                         className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#FF5A5F] px-5 py-2.5 text-sm font-bold text-white shadow-xl shadow-[#FF5A5F]/35 transition-colors hover:bg-[#FF7074] sm:min-h-[46px] sm:gap-2.5 sm:px-7"
                       >
                         <Play className="h-4 w-4 sm:h-4.5 sm:w-4.5" fill="currentColor" />
-                        {historyMap.get(activeHero.id) ? 'Resume Episode' : 'Start Watching'}
+                        {historyMap.get(activeHero.id)
+                          ? isHindi
+                            ? 'Resume Hindi Dub'
+                            : 'Resume Episode'
+                          : isHindi
+                          ? 'Watch in Hindi'
+                          : 'Start Watching'}
                       </motion.button>
 
                       <motion.button
@@ -498,7 +561,9 @@ export function HomeView({
                   Recommended For You
                 </h2>
                 <p className="text-sm text-[#525B70] dark:text-[#9AA3B5]">
-                  Sign in to unlock personalized picks based on your watch history, watch time, and bookmarks.
+                  {isHindi
+                    ? 'Sign in to unlock personalized Hindi-dub picks based on your watch history, watch time, and bookmarks.'
+                    : 'Sign in to unlock personalized picks based on your watch history, watch time, and bookmarks.'}
                 </p>
               </div>
             </div>
@@ -658,10 +723,12 @@ export function HomeView({
             <div className="flex items-end justify-between gap-4">
               <div>
                 <h2 className="font-display text-xl font-bold tracking-tight text-[#0E1117] sm:text-2xl dark:text-[#F4F5F8]">
-                  Trending Now
+                  {isHindi ? 'Trending Hindi Dubs' : 'Trending Now'}
                 </h2>
                 <p className="mt-0.5 text-sm text-[#525B70] dark:text-[#9AA3B5]">
-                  Currently airing favorites updated live
+                  {isHindi
+                    ? 'Popular Hindi-dubbed series and movies streaming now'
+                    : 'Currently airing favorites updated live'}
                 </p>
               </div>
             </div>
@@ -768,20 +835,24 @@ export function HomeView({
           <div className="flex items-end justify-between gap-4">
             <div>
               <h2 className="font-display text-xl font-bold tracking-tight text-[#0E1117] sm:text-2xl dark:text-[#F4F5F8]">
-                Upcoming Releases
+                {isHindi ? 'Upcoming Hindi Dubs' : 'Upcoming Releases'}
               </h2>
               <p className="mt-0.5 text-sm text-[#525B70] dark:text-[#9AA3B5]">
-                Next scheduled simulcast episodes and premieres
+                {isHindi
+                  ? 'Fresh Hindi-dub premieres and theatrical releases'
+                  : 'Next scheduled simulcast episodes and premieres'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onOpenSchedule}
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#D93841] hover:underline dark:text-[#FF7074]"
-            >
-              Full schedule
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            {!isHindi && (
+              <button
+                type="button"
+                onClick={onOpenSchedule}
+                className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[#D93841] hover:underline dark:text-[#FF7074]"
+              >
+                Full schedule
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -808,6 +879,14 @@ export function HomeView({
                       ? `Ep ${media.nextAiringEpisode.episode} · ${formatCountdown(
                           media.nextAiringEpisode.airingAt
                         )}`
+                      : isHindi
+                      ? [
+                          'Hindi Dub',
+                          media.seasonYear,
+                          media.episodes ? `${media.episodes} eps` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
                       : `${media.season || 'TBA'} ${media.seasonYear || ''}`}
                   </p>
                 </div>
@@ -819,7 +898,7 @@ export function HomeView({
         {/* 6. Featured Anime Movies */}
         <HorizontalCarousel
           title="Anime Films"
-          subtitle="Feature-length theatrical stories"
+          subtitle={isHindi ? 'Hindi-dubbed feature films and theatrical stories' : 'Feature-length theatrical stories'}
         >
           {(catalog?.movies || []).map((media) => (
             <div key={`mov-${media.id}`} className="snap-start">

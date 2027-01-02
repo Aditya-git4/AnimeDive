@@ -234,5 +234,114 @@ service cloud.firestore {
         allow delete: if isVerified() && isValidId(userId) && isValidId(streamKey) && isOwner(userId);
       }
     }
+
+
+    // --- Collection: /hindiUsers/{userId} (Hindi mode, separate from English mode) ---
+    match /hindiUsers/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'interests', 'theme', 'updatedAt']);
+
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+
+      // --- Subcollection: watchHistory ---
+      match /watchHistory/{animeId} {
+        allow get: if isValidId(userId) && isValidAnimeId(animeId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidAnimeId(animeId)
+          && isOwner(userId)
+          && isValidWatchHistoryItem(incoming(), userId, animeId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/hindiUsers/$(userId));
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidAnimeId(animeId)
+          && isOwner(userId)
+          && isValidWatchHistoryItem(incoming(), userId, animeId)
+          && incoming().uid == existing().uid
+          && incoming().animeId == existing().animeId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'coverImage', 'bannerImage', 'genres',
+            'episode', 'totalEpisodes', 'currentTime', 'duration',
+            'audio', 'completed', 'updatedAt'
+          ]);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidAnimeId(animeId) && isOwner(userId);
+      }
+
+      // --- Subcollection: watchlist ---
+      match /watchlist/{animeId} {
+        allow get: if isValidId(userId) && isValidAnimeId(animeId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidAnimeId(animeId)
+          && isOwner(userId)
+          && isValidWatchlistItem(incoming(), userId, animeId)
+          && incoming().addedAt == request.time
+          && exists(/databases/$(database)/documents/hindiUsers/$(userId));
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidAnimeId(animeId)
+          && isOwner(userId)
+          && isValidWatchlistItem(incoming(), userId, animeId)
+          && incoming().uid == existing().uid
+          && incoming().animeId == existing().animeId
+          && incoming().addedAt == existing().addedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'coverImage', 'format']);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidAnimeId(animeId) && isOwner(userId);
+      }
+
+      // --- Subcollection: customStreams ---
+      match /customStreams/{streamKey} {
+        allow get: if isValidId(userId) && isValidId(streamKey) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(streamKey)
+          && isOwner(userId)
+          && isValidCustomStreamItem(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/hindiUsers/$(userId));
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(streamKey)
+          && isOwner(userId)
+          && isValidCustomStreamItem(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().animeId == existing().animeId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['episode', 'url', 'type', 'label', 'audio', 'updatedAt']);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(streamKey) && isOwner(userId);
+      }
+    }
   }
 }
