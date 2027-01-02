@@ -275,22 +275,22 @@ export function HomeView({
           }}
           className="group relative w-full overflow-hidden bg-[#0A0B0F]"
         >
-          <div className="relative h-[470px] w-full sm:h-[550px] lg:h-[620px] xl:h-[670px]">
-            <AnimatePresence initial={false} mode="wait" custom={heroState.direction}>
+          <div className="relative h-[470px] w-full overflow-hidden sm:h-[550px] lg:h-[620px] xl:h-[670px]">
+            <AnimatePresence initial={false} custom={heroState.direction}>
               <motion.div
                 key={activeHero.id}
                 custom={heroState.direction}
-                initial={{ opacity: 0.15, x: heroState.direction * 36 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: heroState.direction * -28 }}
-                transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
                 className="absolute inset-0"
               >
                 {/* Ken Burns slow cinematic drift on backdrop */}
                 <motion.div
                   key={`bg-${activeHero.id}`}
-                  initial={{ scale: 1.02 }}
-                  animate={{ scale: 1.09 }}
+                  initial={{ scale: 1.03 }}
+                  animate={{ scale: 1.08 }}
                   transition={{ duration: SLIDE_DURATION_MS / 1000 + 0.6, ease: 'linear' }}
                   className="absolute inset-0 overflow-hidden"
                 >

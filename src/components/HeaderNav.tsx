@@ -7,6 +7,7 @@ import { searchAnime } from '../services/animeApi';
 import { AnimatedBrandLogo } from './AnimatedBrandLogo';
 import { SafeImage } from './SafeImage';
 import { useBodyScrollLock } from '../services/useBodyScrollLock';
+import { getAvatarUrl } from '../data/avatars';
 
 interface HeaderNavProps {
   activeView: AppView;
@@ -380,19 +381,27 @@ export function HeaderNav({
               </AnimatePresence>
             </div>
 
-            <motion.button
-              whileTap={{ scale: 0.95 }}
-              type="button"
-              onClick={onOpenAccount}
-              className={`h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#0E1117] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1F2533] sm:gap-2 sm:px-4 dark:bg-white dark:text-[#0E1117] dark:hover:bg-slate-200 ${
-                searchOpen ? 'hidden sm:inline-flex' : 'inline-flex'
-              }`}
-            >
-              <User className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-              <span className="max-w-[74px] truncate sm:max-w-[110px]">
-                {user.isGuest ? 'Sign In' : user.name}
-              </span>
-            </motion.button>
+              <motion.button
+                whileTap={{ scale: 0.95 }}
+                type="button"
+                onClick={onOpenAccount}
+                className={`h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#0E1117] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1F2533] sm:gap-2 sm:px-4 dark:bg-white dark:text-[#0E1117] dark:hover:bg-slate-200 ${
+                  searchOpen ? 'hidden sm:inline-flex' : 'inline-flex'
+                }`}
+              >
+                {!user.isGuest && getAvatarUrl(user.avatarId) ? (
+                  <img
+                    src={getAvatarUrl(user.avatarId)!}
+                    alt=""
+                    className="h-5 w-5 shrink-0 rounded-full object-cover ring-1 ring-white/40 dark:ring-black/20"
+                  />
+                ) : (
+                  <User className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                )}
+                <span className="max-w-[74px] truncate sm:max-w-[110px]">
+                  {user.isGuest ? 'Sign In' : user.handle ? `@${user.handle}` : user.name}
+                </span>
+              </motion.button>
           </div>
         </div>
       </header>

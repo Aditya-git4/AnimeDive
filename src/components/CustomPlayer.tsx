@@ -1082,7 +1082,14 @@ export function CustomPlayer({
                           }
                         }}
                         aria-label="Volume"
-                        className="player-slider hidden w-16 sm:block"
+                        style={{
+                          background: `linear-gradient(to right, ${
+                            isHindi ? '#F08C2E' : '#FF5A5F'
+                          } ${(isMuted ? 0 : volume) * 100}%, rgba(255,255,255,0.28) ${
+                            (isMuted ? 0 : volume) * 100
+                          }%)`,
+                        }}
+                        className="player-slider hidden w-20 sm:block"
                       />
                     </div>
 

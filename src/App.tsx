@@ -69,6 +69,7 @@ import {
   loadCloudUserData,
   saveCloudWatchHistory,
   setCloudWatchlistItem,
+  claimUniqueUserHandle,
   updateCloudUserPrefs,
 } from './services/cloudSync';
 import { auth, googleProvider } from './firebase';
@@ -330,9 +331,11 @@ export default function App() {
           setUser({
             id: fbUser.uid,
             name: profileDoc.displayName,
+            handle: profileDoc.handle,
+            avatarId: profileDoc.avatarId,
             isGuest: false,
             avatarColor: siteMode === 'hi' ? '#e2761b' : '#ff5a5f',
-            useMascotAvatar: true,
+            useMascotAvatar: !profileDoc.avatarId,
             interests: profileDoc.interests,
             createdAt: Date.now(),
           });
@@ -994,6 +997,30 @@ export default function App() {
     }
   };
 
+  const handleUpdateAvatar = async (avatarId: string) => {
+    setUser((prev) => ({ ...prev, avatarId, useMascotAvatar: false }));
+    if (firebaseUser) {
+      try {
+        await updateCloudUserPrefs(firebaseUser.uid, { avatarId }, siteMode);
+        showToast('Profile DP updated');
+      } catch {
+        showToast('Could not save DP to cloud');
+      }
+    }
+  };
+
+  const handleUpdateHandle = async (rawHandle: string) => {
+    if (!firebaseUser) {
+      return { ok: false as const, error: 'Sign in with Google first to claim a unique ID.' };
+    }
+    const res = await claimUniqueUserHandle(firebaseUser.uid, rawHandle, user.handle, siteMode);
+    if (res.ok) {
+      setUser((prev) => ({ ...prev, handle: res.handle }));
+      showToast(`ID updated to @${res.handle}`);
+    }
+    return res;
+  };
+
   const handleSwitchAccount = (profile: UserProfile) => {
     saveActiveProfile(profile, siteMode);
     setUser(profile);
@@ -1339,15 +1366,13 @@ export default function App() {
           isCloudSignedIn={Boolean(firebaseUser)}
           authBusy={authBusy}
           authError={authError}
-          accounts={accounts}
           theme={theme}
           onToggleTheme={handleToggleTheme}
           onGoogleSignIn={handleGoogleSignIn}
           onGoogleRedirectSignIn={handleGoogleRedirectSignIn}
           onGoogleSignOut={handleGoogleSignOut}
-          onSwitchAccount={handleSwitchAccount}
-          onCreateAccount={handleCreateAccount}
-          onSwitchGuest={handleSwitchGuest}
+          onUpdateAvatar={handleUpdateAvatar}
+          onUpdateHandle={handleUpdateHandle}
           onUpdateInterests={handleUpdateInterests}
           onExportData={handleExportData}
           onImportData={handleImportData}

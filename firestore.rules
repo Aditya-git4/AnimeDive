@@ -39,6 +39,20 @@ service cloud.firestore {
       return val is string && val.size() <= maxLen;
     }
 
+    function isValidHandle(handle) {
+      return handle is string
+        && handle.size() >= 3
+        && handle.size() <= 20
+        && handle.matches('^[a-z0-9_]{3,20}$');
+    }
+
+    function isReservedHandle(handle) {
+      return handle in [
+        'admin', 'administrator', 'root', 'support', 'animetype',
+        'guest', 'system', 'mod', 'moderator', 'owner', 'staff', 'official'
+      ];
+    }
+
     function isValidListItem(arr, idx) {
       return arr.size() <= idx || (arr[idx] is string && arr[idx].size() > 0 && arr[idx].size() <= 40);
     }
@@ -67,12 +81,14 @@ service cloud.firestore {
     // --- Validation Blueprints (called on BOTH create & update) ---
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'interests', 'theme', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'interests', 'theme', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'interests', 'theme', 'avatarId', 'handle', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == userId && data.uid == request.auth.uid
         && isValidString(data.displayName, 64)
         && isValidString(data.email, 160)
         && isValidStringList(data.interests, 15)
         && data.theme in ['dark', 'light']
+        && (!('avatarId' in data) || (data.avatarId is string && data.avatarId.size() <= 32 && data.avatarId.matches('^[a-z0-9\\-]{0,32}$')))
+        && (!('handle' in data) || (data.handle is string && (data.handle == '' || isValidHandle(data.handle))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -148,7 +164,7 @@ service cloud.firestore {
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'interests', 'theme', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'interests', 'theme', 'avatarId', 'handle', 'updatedAt']);
 
       allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
 
@@ -257,7 +273,7 @@ service cloud.firestore {
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'interests', 'theme', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'interests', 'theme', 'avatarId', 'handle', 'updatedAt']);
 
       allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
 
@@ -342,6 +358,29 @@ service cloud.firestore {
 
         allow delete: if isVerified() && isValidId(userId) && isValidId(streamKey) && isOwner(userId);
       }
+    }
+    // --- Collection: /usernames/{handle} (globally unique lowercase handles) ---
+    match /usernames/{handle} {
+      allow get: if isSignedIn() && isValidHandle(handle);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidHandle(handle)
+        && !isReservedHandle(handle)
+        && incoming().keys().hasAll(['uid', 'handle', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'handle', 'updatedAt'])
+        && incoming().uid is string
+        && incoming().uid == request.auth.uid
+        && incoming().handle is string
+        && incoming().handle == handle
+        && incoming().updatedAt is timestamp
+        && incoming().updatedAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerified()
+        && isValidHandle(handle)
+        && existing().uid == request.auth.uid;
     }
   }
 }

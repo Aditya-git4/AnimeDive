@@ -6,6 +6,7 @@ import {
   getDocs,
   limit,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -36,6 +37,38 @@ export interface CloudUserProfileDoc {
   email: string;
   interests: string[];
   theme: ThemeMode;
+  avatarId?: string;
+  handle?: string;
+}
+
+const RESERVED_HANDLES = new Set([
+  'admin',
+  'administrator',
+  'root',
+  'support',
+  'animetype',
+  'guest',
+  'system',
+  'mod',
+  'moderator',
+  'owner',
+  'staff',
+  'official',
+]);
+
+export function normalizeUserHandle(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^@+/, '');
+}
+
+export function validateUserHandle(raw: string): { ok: true; handle: string } | { ok: false; error: string } {
+  const handle = normalizeUserHandle(raw);
+  if (!/^[a-z0-9_]{3,20}$/.test(handle)) {
+    return { ok: false, error: 'ID must be 3–20 characters (letters, numbers, or _).' };
+  }
+  if (RESERVED_HANDLES.has(handle)) {
+    return { ok: false, error: 'That ID is reserved. Please choose another.' };
+  }
+  return { ok: true, handle };
 }
 
 export async function ensureCloudUserProfile(
@@ -61,6 +94,8 @@ export async function ensureCloudUserProfile(
         email: data.email || params.email,
         interests: Array.isArray(data.interests) ? data.interests : params.interests,
         theme: data.theme === 'light' ? 'light' : 'dark',
+        avatarId: typeof data.avatarId === 'string' ? data.avatarId : undefined,
+        handle: typeof data.handle === 'string' ? data.handle : undefined,
       };
     }
 
@@ -89,7 +124,12 @@ export async function ensureCloudUserProfile(
 
 export async function updateCloudUserPrefs(
   uid: string,
-  updates: { interests?: string[]; theme?: ThemeMode; displayName?: string },
+  updates: {
+    interests?: string[];
+    theme?: ThemeMode;
+    displayName?: string;
+    avatarId?: string;
+  },
   mode: SiteMode = 'en'
 ): Promise<void> {
   const root = collectionRoot(mode);
@@ -105,10 +145,67 @@ export async function updateCloudUserPrefs(
   if (updates.displayName) {
     payload.displayName = clampStr(updates.displayName, 64);
   }
+  if (typeof updates.avatarId === 'string') {
+    payload.avatarId = updates.avatarId.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32);
+  }
   try {
     await updateDoc(ref, payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function claimUniqueUserHandle(
+  uid: string,
+  rawHandle: string,
+  oldHandle: string | undefined,
+  mode: SiteMode = 'en'
+): Promise<{ ok: true; handle: string } | { ok: false; error: string }> {
+  const check = validateUserHandle(rawHandle);
+  if (!check.ok) return check;
+  const newHandle = check.handle;
+  const prevHandle = oldHandle ? normalizeUserHandle(oldHandle) : '';
+
+  const root = collectionRoot(mode);
+  const userRef = doc(db, root, uid);
+  const newHandleRef = doc(db, 'usernames', newHandle);
+  const prevHandleRef =
+    prevHandle && prevHandle !== newHandle ? doc(db, 'usernames', prevHandle) : null;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const existingNew = await tx.get(newHandleRef);
+      if (existingNew.exists() && existingNew.data().uid !== uid) {
+        throw new Error('HANDLE_TAKEN');
+      }
+      if (prevHandleRef) {
+        const existingOld = await tx.get(prevHandleRef);
+        if (existingOld.exists() && existingOld.data().uid === uid) {
+          tx.delete(prevHandleRef);
+        }
+      }
+      if (!existingNew.exists()) {
+        tx.set(newHandleRef, {
+          uid,
+          handle: newHandle,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      tx.update(userRef, {
+        handle: newHandle,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    return { ok: true, handle: newHandle };
+  } catch (error) {
+    if (error instanceof Error && error.message === 'HANDLE_TAKEN') {
+      return { ok: false, error: `@${newHandle} is already taken. Try another ID.` };
+    }
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('permission') || msg.includes('already exists')) {
+      return { ok: false, error: `@${newHandle} is already taken or unavailable.` };
+    }
+    return { ok: false, error: 'Could not update ID right now. Please try again.' };
   }
 }
 

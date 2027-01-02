@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AtSign,
   Check,
   Cloud,
   Download,
@@ -8,7 +9,6 @@ import {
   Moon,
   Sun,
   Upload,
-  UserPlus,
   X,
 } from 'lucide-react';
 import {
@@ -18,6 +18,7 @@ import {
   type ThemeMode,
   type UserProfile,
 } from '../types/anime';
+import { PROFILE_AVATARS, getAvatarUrl } from '../data/avatars';
 import { BrandIcon } from './BrandIcon';
 
 interface AccountSheetProps {
@@ -28,15 +29,13 @@ interface AccountSheetProps {
   isCloudSignedIn: boolean;
   authBusy: boolean;
   authError: string | null;
-  accounts: UserProfile[];
   theme: ThemeMode;
   onToggleTheme: () => void;
   onGoogleSignIn: () => void;
   onGoogleRedirectSignIn?: () => void;
   onGoogleSignOut: () => void;
-  onSwitchAccount: (profile: UserProfile) => void;
-  onCreateAccount: (name: string, interests: string[]) => void;
-  onSwitchGuest: () => void;
+  onUpdateAvatar: (avatarId: string) => void;
+  onUpdateHandle: (rawHandle: string) => Promise<{ ok: true; handle: string } | { ok: false; error: string }>;
   onUpdateInterests: (interests: string[]) => void;
   onExportData: () => void;
   onImportData: (jsonText: string) => boolean;
@@ -50,47 +49,52 @@ export function AccountSheet({
   isCloudSignedIn,
   authBusy,
   authError,
-  accounts,
   theme,
   onToggleTheme,
   onGoogleSignIn,
   onGoogleRedirectSignIn,
   onGoogleSignOut,
-  onSwitchAccount,
-  onCreateAccount,
-  onSwitchGuest,
+  onUpdateAvatar,
+  onUpdateHandle,
   onUpdateInterests,
   onExportData,
   onImportData,
 }: AccountSheetProps) {
   const [mode, setMode] = useState<'profile' | 'signin'>('profile');
-  const [newName, setNewName] = useState('');
-  const [draftInterests, setDraftInterests] = useState<string[]>(user.interests);
+  const [handleInput, setHandleInput] = useState(user.handle || '');
+  const [handleBusy, setHandleBusy] = useState(false);
+  const [handleNotice, setHandleNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isHindi = siteMode === 'hi';
   const genres = isHindi ? HINDI_GENRES : ANIME_GENRES;
+  const activeAvatarUrl = isCloudSignedIn ? getAvatarUrl(user.avatarId) : null;
+
+  useEffect(() => {
+    setHandleInput(user.handle || '');
+  }, [user.handle, open]);
 
   const toggleInterest = (genre: string) => {
-    const base = mode === 'profile' ? user.interests : draftInterests;
-    const next = base.includes(genre) ? base.filter((g) => g !== genre) : [...base, genre];
-    setDraftInterests(next);
-    if (mode === 'profile') {
-      onUpdateInterests(next);
-    }
+    const next = user.interests.includes(genre)
+      ? user.interests.filter((g) => g !== genre)
+      : [...user.interests, genre];
+    onUpdateInterests(next);
   };
 
-  const handleOpenProfile = () => {
-    setDraftInterests(user.interests);
-    setMode('profile');
-  };
-
-  const handleCreate = (e: React.FormEvent) => {
+  const handleSaveHandle = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
-    onCreateAccount(newName.trim(), draftInterests);
-    setNewName('');
-    setMode('profile');
+    const trimmed = handleInput.trim().toLowerCase().replace(/^@+/, '');
+    if (!trimmed) return;
+    setHandleBusy(true);
+    setHandleNotice(null);
+    const res = await onUpdateHandle(trimmed);
+    setHandleBusy(false);
+    if (res.ok) {
+      setHandleInput(res.handle);
+      setHandleNotice({ type: 'ok', text: `ID updated to @${res.handle}` });
+    } else {
+      setHandleNotice({ type: 'err', text: res.error });
+    }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -123,7 +127,7 @@ export function AccountSheet({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 32, scale: 0.97 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="glass-strong relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl p-6 shadow-2xl sm:rounded-3xl"
+            className="glass-strong relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl p-6 shadow-2xl sm:rounded-3xl"
             role="dialog"
             aria-modal="true"
             aria-label="Account and Preferences"
@@ -132,10 +136,18 @@ export function AccountSheet({
 
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <BrandIcon size={42} />
+                {activeAvatarUrl ? (
+                  <img
+                    src={activeAvatarUrl}
+                    alt={user.name}
+                    className="h-[42px] w-[42px] rounded-xl object-cover ring-2 ring-[#FF5A5F]/40"
+                  />
+                ) : (
+                  <BrandIcon size={42} />
+                )}
                 <div>
                   <h2 className="font-display text-lg font-bold text-[#0E1117] dark:text-white">
-                    {user.isGuest ? 'Guest Mode' : user.name}
+                    {user.isGuest ? 'Guest Mode' : user.handle ? `@${user.handle}` : user.name}
                   </h2>
                   <p className="flex items-center gap-1.5 text-xs text-[#525B70] dark:text-[#9AA3B5]">
                     {isCloudSignedIn ? (
@@ -143,12 +155,10 @@ export function AccountSheet({
                         <Cloud className="h-3 w-3 text-[#FF5A5F]" />
                         {isHindi ? 'Hindi mode · synced across devices' : 'Synced across devices'}
                       </>
-                    ) : user.isGuest ? (
-                      isHindi ? 'Hindi mode · stored locally on this device' : 'Stored locally on this device'
+                    ) : isHindi ? (
+                      'Hindi mode · stored locally on this device'
                     ) : (
-                      isHindi
-                        ? 'Hindi mode · local profile · sign in to sync'
-                        : 'Local profile · Sign in to sync'
+                      'Stored locally on this device'
                     )}
                   </p>
                 </div>
@@ -166,7 +176,7 @@ export function AccountSheet({
             <div className="mt-5 grid grid-cols-2 gap-1 rounded-2xl bg-black/[0.06] p-1 dark:bg-white/[0.07]">
               <button
                 type="button"
-                onClick={handleOpenProfile}
+                onClick={() => setMode('profile')}
                 className={`rounded-xl py-2 text-xs font-semibold transition-all ${
                   mode === 'profile'
                     ? 'bg-white text-[#0E1117] shadow-sm dark:bg-[#1E222E] dark:text-white'
@@ -184,7 +194,7 @@ export function AccountSheet({
                     : 'text-[#525B70] dark:text-[#9AA3B5]'
                 }`}
               >
-                Sign In & Sync
+                {isCloudSignedIn ? 'Profile & Sync' : 'Sign In & Sync'}
               </button>
             </div>
 
@@ -290,47 +300,35 @@ export function AccountSheet({
                   )}
                 </div>
               </div>
-            ) : (
-              <div className="mt-6 space-y-5">
-                {/* Cloud Sync with Google */}
-                <div className="space-y-2.5 rounded-2xl border border-black/[0.08] bg-black/[0.03] p-4 dark:border-white/[0.09] dark:bg-white/[0.04]">
+            ) : !isCloudSignedIn ? (
+              /* Signed-out state: ONLY the Google Sign-In option (no local profile clutter) */
+              <div className="mt-6">
+                <div className="space-y-3 rounded-2xl border border-black/[0.08] bg-black/[0.03] p-5 dark:border-white/[0.09] dark:bg-white/[0.04]">
                   <p className="text-sm font-semibold text-[#0E1117] dark:text-white">
-                    Cloud Sync
+                    Sign in to Anime Type
                   </p>
-                  <p className="text-xs text-[#525B70] dark:text-[#9AA3B5]">
+                  <p className="text-xs leading-relaxed text-[#525B70] dark:text-[#9AA3B5]">
                     {isHindi
-                      ? 'Sign in with Google to sync your Hindi-mode watch history, resume timestamps, watchlist, and interests across devices. This stays separate from English mode.'
-                      : 'Sign in with Google to sync your watch history, resume timestamps, watchlist, and interests across devices.'}
+                      ? 'Sign in with Google to customize your profile DP, claim a unique ID, and sync your Hindi-mode history & watchlist across devices.'
+                      : 'Sign in with Google to customize your profile DP, claim a unique ID, and sync your watch history & watchlist across devices.'}
                   </p>
 
-                  {isCloudSignedIn ? (
-                    <button
-                      type="button"
-                      onClick={onGoogleSignOut}
-                      disabled={authBusy}
-                      className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-full bg-black/[0.08] py-2.5 text-xs font-semibold text-[#0E1117] transition-transform active:scale-95 disabled:opacity-60 dark:bg-white/12 dark:text-white"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      Sign out of Google
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={onGoogleSignIn}
-                      disabled={authBusy}
-                      className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#FF5A5F] py-2.5 text-xs font-semibold text-white shadow-md shadow-[#FF5A5F]/25 transition-transform active:scale-95 disabled:opacity-60"
-                    >
-                      <Cloud className="h-3.5 w-3.5" />
-                      {authBusy ? 'Signing in...' : 'Continue with Google'}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={onGoogleSignIn}
+                    disabled={authBusy}
+                    className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#FF5A5F] py-3 text-sm font-semibold text-white shadow-md shadow-[#FF5A5F]/25 transition-transform active:scale-95 disabled:opacity-60"
+                  >
+                    <Cloud className="h-4 w-4" />
+                    {authBusy ? 'Signing in...' : 'Continue with Google'}
+                  </button>
 
                   {authError && (
                     <div className="space-y-1.5">
                       <p className="text-xs font-medium text-[#D93841] dark:text-[#FF7074]">
                         {authError}
                       </p>
-                      {!isCloudSignedIn && onGoogleRedirectSignIn && (
+                      {onGoogleRedirectSignIn && (
                         <button
                           type="button"
                           onClick={onGoogleRedirectSignIn}
@@ -342,7 +340,7 @@ export function AccountSheet({
                       )}
                     </div>
                   )}
-                  {!isCloudSignedIn && !authError && onGoogleRedirectSignIn && (
+                  {!authError && onGoogleRedirectSignIn && (
                     <button
                       type="button"
                       onClick={onGoogleRedirectSignIn}
@@ -353,73 +351,112 @@ export function AccountSheet({
                     </button>
                   )}
                 </div>
+              </div>
+            ) : (
+              /* Signed-in state: DP avatar picker + unique ID editor + Sign out */
+              <div className="mt-6 space-y-5">
+                {/* Anime DP Picker (3 Male + 3 Female) */}
+                <div className="space-y-3">
+                  <p className="text-sm font-semibold text-[#0E1117] dark:text-white">
+                    Choose Your DP
+                  </p>
+                  {(['Male', 'Female'] as const).map((group) => (
+                    <div key={group} className="space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#525B70] dark:text-[#9AA3B5]">
+                        {group}
+                      </p>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        {PROFILE_AVATARS.filter((a) => a.group === group).map((av) => {
+                          const selected = user.avatarId === av.id;
+                          return (
+                            <button
+                              key={av.id}
+                              type="button"
+                              onClick={() => onUpdateAvatar(av.id)}
+                              className={`group relative overflow-hidden rounded-2xl border-2 transition-all active:scale-95 ${
+                                selected
+                                  ? 'border-[#FF5A5F] ring-2 ring-[#FF5A5F]/35'
+                                  : 'border-transparent hover:border-black/15 dark:hover:border-white/20'
+                              }`}
+                            >
+                              <img
+                                src={av.src}
+                                alt={av.label}
+                                className="aspect-square w-full object-cover"
+                              />
+                              {selected && (
+                                <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#FF5A5F] text-white shadow">
+                                  <Check className="h-3 w-3" strokeWidth={3} />
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
 
-                {/* Local Profile Option for Offline Testing */}
-                <form onSubmit={handleCreate} className="space-y-3 border-t border-black/[0.08] pt-4 dark:border-white/[0.09]">
-                  <label className="block text-sm font-semibold text-[#0E1117] dark:text-white">
-                    Or use a local testing profile
+                {/* Unique User ID (@handle) editor */}
+                <form
+                  onSubmit={handleSaveHandle}
+                  className="space-y-2.5 border-t border-black/[0.08] pt-5 dark:border-white/[0.09]"
+                >
+                  <label
+                    htmlFor="profile-unique-id"
+                    className="block text-sm font-semibold text-[#0E1117] dark:text-white"
+                  >
+                    Unique ID Name
                   </label>
+                  <p className="text-xs text-[#525B70] dark:text-[#9AA3B5]">
+                    3–20 lowercase letters, numbers, or underscore. No duplicates allowed.
+                  </p>
                   <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Profile name..."
-                      maxLength={32}
-                      className="flex-1 rounded-xl border border-black/10 bg-white/70 px-3.5 py-2.5 text-sm text-[#0E1117] placeholder:text-[#525B70]/70 transition-colors focus:border-black/25 focus:outline-none dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:placeholder:text-[#9AA3B5]/70 dark:focus:border-white/25"
-                    />
+                    <div className="relative flex-1">
+                      <AtSign className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#525B70] dark:text-[#9AA3B5]" />
+                      <input
+                        id="profile-unique-id"
+                        type="text"
+                        value={handleInput}
+                        onChange={(e) => setHandleInput(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                        placeholder="your_unique_id"
+                        maxLength={20}
+                        className="w-full rounded-xl border border-black/10 bg-white/70 py-2.5 pl-9 pr-3.5 text-sm text-[#0E1117] placeholder:text-[#525B70]/70 focus:border-[#FF5A5F] focus:outline-none dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:placeholder:text-[#9AA3B5]/70"
+                      />
+                    </div>
                     <button
                       type="submit"
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#0E1117] px-4 py-2.5 text-xs font-semibold text-white transition-transform active:scale-95 dark:bg-white dark:text-[#0E1117]"
+                      disabled={handleBusy || !handleInput.trim()}
+                      className="inline-flex shrink-0 items-center rounded-xl bg-[#0E1117] px-4 py-2.5 text-xs font-semibold text-white transition-transform active:scale-95 disabled:opacity-50 dark:bg-white dark:text-[#0E1117]"
                     >
-                      <UserPlus className="h-3.5 w-3.5" />
-                      Use
+                      {handleBusy ? 'Saving...' : 'Save ID'}
                     </button>
                   </div>
+                  {handleNotice && (
+                    <p
+                      className={`text-xs font-medium ${
+                        handleNotice.type === 'ok'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-[#D93841] dark:text-[#FF7074]'
+                      }`}
+                    >
+                      {handleNotice.text}
+                    </p>
+                  )}
                 </form>
 
-                {accounts.length > 0 && !isCloudSignedIn && (
-                  <div className="space-y-1.5">
-                    {accounts.map((acc) => {
-                      const isCurrent = acc.id === user.id;
-                      return (
-                        <button
-                          key={acc.id}
-                          type="button"
-                          onClick={() => {
-                            onSwitchAccount(acc);
-                            setMode('profile');
-                          }}
-                          className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors ${
-                            isCurrent
-                              ? 'bg-[#FF5A5F]/15 font-semibold text-[#D93841] dark:text-[#FF7074]'
-                              : 'bg-black/[0.04] text-[#0E1117] hover:bg-black/[0.08] dark:bg-white/[0.05] dark:text-white dark:hover:bg-white/10'
-                          }`}
-                        >
-                          <span className="truncate">{acc.name}</span>
-                          <span className="text-xs opacity-75">
-                            {isCurrent ? 'Active' : 'Switch'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {!isCloudSignedIn && (
-                  <div className="border-t border-black/[0.08] pt-4 dark:border-white/[0.09]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSwitchGuest();
-                        setMode('profile');
-                      }}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-black/[0.06] py-2.5 text-xs font-semibold text-[#0E1117] transition-transform active:scale-95 dark:bg-white/10 dark:text-white"
-                    >
-                      Continue in Guest Mode
-                    </button>
-                  </div>
-                )}
+                {/* Sign out */}
+                <div className="border-t border-black/[0.08] pt-4 dark:border-white/[0.09]">
+                  <button
+                    type="button"
+                    onClick={onGoogleSignOut}
+                    disabled={authBusy}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-black/[0.08] py-2.5 text-xs font-semibold text-[#0E1117] transition-transform active:scale-95 disabled:opacity-60 dark:bg-white/12 dark:text-white"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign out of Google
+                  </button>
+                </div>
               </div>
             )}
           </motion.div>

@@ -98,6 +98,8 @@ export interface WatchHistoryEntry {
 export interface UserProfile {
   id: string;
   name: string;
+  handle?: string;
+  avatarId?: string;
   isGuest: boolean;
   avatarColor: string;
   useMascotAvatar: boolean;
