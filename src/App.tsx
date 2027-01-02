@@ -89,6 +89,7 @@ const ScheduleView = lazy(() =>
 const WatchView = lazy(() =>
   import('./views/WatchView').then((m) => ({ default: m.WatchView }))
 );
+const AdminStatsView = lazy(() => import('./views/AdminStatsView'));
 
 interface ParsedRoute {
   view: AppView;
@@ -1116,6 +1117,26 @@ export default function App() {
       : null;
 
   const isHome = activeView === 'home';
+
+  if (typeof window !== 'undefined' && /^\/admin(\/stats)?\/?$/.test(window.location.pathname)) {
+    return (
+      <div className="ambient-canvas min-h-dvh bg-[#F5F6FA] text-[#0E1117] transition-colors duration-300 dark:bg-[#0A0B0F] dark:text-[#F4F5F8]">
+        <Suspense
+          fallback={
+            <div className="flex min-h-dvh items-center justify-center text-sm text-[#525B70] dark:text-[#9AA3B5]">
+              Loading stats...
+            </div>
+          }
+        >
+          <AdminStatsView
+            onBack={() => {
+              window.location.href = '/';
+            }}
+          />
+        </Suspense>
+      </div>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">

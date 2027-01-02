@@ -15,6 +15,12 @@ import {
 } from './server/gogoanime.js';
 import { registerSeoRoutes, type SeoAnimeItem, type SeoDataProvider } from './server/seo.js';
 import {
+  analyticsPageViewMiddleware,
+  analyticsStore,
+  extractAdminKeyFromReq,
+  verifyAnalyticsAdminKey,
+} from './server/analytics.js';
+import {
   fetchHindiDetails,
   fetchHindiEpisodeStream,
   fetchHindiHome,
@@ -192,6 +198,7 @@ export function createApiApp() {
   app.disable('x-powered-by');
   app.set('trust proxy', resolveTrustProxySetting());
   app.use(express.json({ limit: '1mb' }));
+  app.use(analyticsPageViewMiddleware);
 
   // Baseline security headers
   app.use((req, res, next) => {
@@ -425,6 +432,9 @@ export function createApiApp() {
       Number.isInteger(yearRaw) && yearRaw >= 1970 && yearRaw <= 2035 ? yearRaw : undefined;
 
     const cacheKey = `search:${q}:${genre}:${safeFormat || ''}:${safeSeason || ''}:${safeYear || ''}:${safeSort}:${page}`;
+    if (q && page === 1) {
+      analyticsStore.recordSearch(q, 'en');
+    }
     const cached = getCached(cacheKey);
     if (cached) {
       res.json(cached);
@@ -621,6 +631,9 @@ export function createApiApp() {
     const format = typeof req.query.format === 'string' ? req.query.format.trim().slice(0, 20) : '';
     const pageRaw = Number(req.query.page || 1);
     const page = Number.isFinite(pageRaw) ? Math.max(1, Math.min(60, Math.floor(pageRaw))) : 1;
+    if (q && page === 1) {
+      analyticsStore.recordSearch(q, 'hi');
+    }
     try {
       const result = await fetchHindiSearch({ q, genre, format, page });
       res.json({
@@ -698,6 +711,12 @@ export function createApiApp() {
     }
     try {
       const payload = await fetchHindiEpisodeStream(animeId, episode);
+      analyticsStore.recordWatch(
+        animeId,
+        (payload as { title?: string }).title || `Anime #${animeId}`,
+        episode,
+        'hi'
+      );
       res.json(payload);
     } catch (err) {
       sendStreamError(res, err);
@@ -818,6 +837,12 @@ export function createApiApp() {
       const meta = await getStreamMeta(animeId);
       const resolved = await resolveEpisodeStream(meta, episode, audio, server);
       const { gogoId: _gogoId, ...publicResolved } = resolved;
+      analyticsStore.recordWatch(
+        animeId,
+        meta.title?.english || meta.title?.romaji || `Anime #${animeId}`,
+        episode,
+        'en'
+      );
       res.json({ ...publicResolved, requestedAudio: audio, requestedServer: server });
     } catch (err) {
       sendStreamError(res, err);
@@ -1030,6 +1055,22 @@ export function createApiApp() {
       return (res?.items || []) as unknown as SeoAnimeItem[];
     },
   };
+
+  // Protected server-side analytics dashboard API (requires ANALYTICS_ADMIN_KEY env var)
+  app.get('/api/admin/stats', makeRateLimiter('admin-stats', 30, 60 * 1000), (req, res) => {
+    const expected = process.env.ANALYTICS_ADMIN_KEY;
+    if (!expected || expected.length < 16) {
+      res.status(503).json({ error: 'Analytics admin key is not configured on the server.' });
+      return;
+    }
+    const provided = extractAdminKeyFromReq(req);
+    if (!verifyAnalyticsAdminKey(provided, expected)) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(analyticsStore.getSummary());
+  });
 
   // Same-origin Firebase Auth proxy (/__/auth/* and /__/firebase/*)
   // Avoids third-party cookie/storage blocking by adblockers and privacy shields

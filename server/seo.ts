@@ -627,6 +627,20 @@ export function registerSeoRoutes(
     );
   });
 
+  app.get(['/admin', '/admin/*'], (_req: Request, res: Response) => {
+    sendHtml(
+      res,
+      200,
+      {
+        title: `Stats — ${SITE_NAME}`,
+        description: 'Private server-side analytics dashboard.',
+        canonical: `${SITE_ORIGIN}/admin/stats`,
+        robots: 'noindex, nofollow',
+      },
+      'no-store'
+    );
+  });
+
   // Public SEO anime detail page: /anime/:slug (real 200 or 404)
   app.get('/anime/:slug', async (req: Request, res: Response) => {
     const parsed = parseAnimeSlug(req.params.slug || '');
