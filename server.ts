@@ -282,7 +282,7 @@ export function createApiApp() {
       status: 'ok',
       service: 'Anime Type',
       metadata: 'AniList GraphQL (zero key required)',
-      streaming: 'gogoanime.com.by via MegaPlay HLS',
+      streaming: 'Anime Type HLS',
       tmdbEnabled: Boolean(TMDB_API_KEY),
     });
   });
@@ -609,12 +609,11 @@ export function createApiApp() {
       const dubCount = series.episodes.filter((ep) => ep.hasDub).length;
       res.json({
         animeId,
-        gogoId: series.gogoId,
         title: series.title,
         confidence: series.confidence,
         episodes: series.episodes,
         counts: { total: series.episodes.length, sub: subCount, dub: dubCount },
-        source: 'gogoanime',
+        source: 'animetype',
       });
     } catch (err) {
       sendStreamError(res, err);
@@ -643,7 +642,8 @@ export function createApiApp() {
     try {
       const meta = await getStreamMeta(animeId);
       const resolved = await resolveEpisodeStream(meta, episode, audio, server);
-      res.json({ ...resolved, requestedAudio: audio, requestedServer: server });
+      const { gogoId: _gogoId, ...publicResolved } = resolved;
+      res.json({ ...publicResolved, requestedAudio: audio, requestedServer: server });
     } catch (err) {
       sendStreamError(res, err);
     }

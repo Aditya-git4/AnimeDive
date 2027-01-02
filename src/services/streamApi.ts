@@ -36,7 +36,7 @@ export interface StreamEpisode {
 
 export interface StreamSeries {
   animeId: number;
-  gogoId: string;
+  gogoId?: string;
   title: string;
   confidence: number;
   episodes: StreamEpisode[];
@@ -54,7 +54,7 @@ export interface StreamSubtitleTrack {
 
 export interface EpisodeStreamResponse {
   animeId: number;
-  gogoId: string;
+  gogoId?: string;
   seriesTitle: string;
   episode: number;
   audio: StreamAudio;
